@@ -340,11 +340,59 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         ladeLetzte()
     }
 
+    @Volatile private var zeitraffer: ZeitrafferAufnahme? = null
+
+    private fun zeitrafferStart() {
+        val datei = java.io.File(context.cacheDir, "zeitraffer_${System.currentTimeMillis()}.mp4")
+        zeitraffer = ZeitrafferAufnahme(datei)
+        nimmtAuf = true
+        pausiert = false
+        dauerMs = 0
+        val beginn = android.os.SystemClock.elapsedRealtime()
+        if (einstellungen.ausloeserton) ton.play(MediaActionSound.START_VIDEO_RECORDING)
+        val uhr = android.os.Handler(android.os.Looper.getMainLooper())
+        uhr.post(object : Runnable {
+            override fun run() {
+                if (!nimmtAuf) return
+                dauerMs = android.os.SystemClock.elapsedRealtime() - beginn
+                uhr.postDelayed(this, 500)
+            }
+        })
+        zeitrafferDatei = datei
+    }
+
+    private var zeitrafferDatei: java.io.File? = null
+
+    /** Stopp: auf dem Analyse-Faden abschließen (dort schreibt die Aufnahme), dann sofort in die Mediathek. */
+    private fun zeitrafferStopp() {
+        val aufnahme = zeitraffer ?: return
+        val datei = zeitrafferDatei ?: return
+        nimmtAuf = false
+        verarbeitet = true
+        if (einstellungen.ausloeserton) ton.play(MediaActionSound.STOP_VIDEO_RECORDING)
+        analyseArbeiter.execute {
+            runCatching { aufnahme.beenden() }.onFailure { Log.w(TAG, "Zeitraffer nicht abgeschlossen", it) }
+            zeitraffer = null
+            if (aufnahme.hatBilder) speichereVideo(datei)
+            datei.delete()
+            ladeLetzte()
+            haupt.execute { verarbeitet = false }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun videoStart() {
+        if (modus == Modus.ZEITRAFFER) {
+            if (!nimmtAuf && !verarbeitet) zeitrafferStart()
+            return
+        }
         val capture = video ?: return
         if (nimmtAuf || verarbeitet) return
-        if (modus == Modus.ZEITLUPE || modus == Modus.ZEITRAFFER) {
+        if (modus == Modus.ZEITRAFFER) {
+            zeitrafferStart()
+            return
+        }
+        if (modus == Modus.ZEITLUPE) {
             sonderStart(capture)
             return
         }
@@ -377,9 +425,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
     }
 
-    /** Zeitlupe/Zeitraffer: ohne Ton in eine Zwischendatei, danach im Tempo umrechnen und in die Mediathek. */
+    /** Slo-Mo: ohne Ton in eine Zwischendatei, danach die Zeitstempel strecken und in die Mediathek. */
     private fun sonderStart(capture: VideoCapture<Recorder>) {
-        val art = modus
         val roh = java.io.File(context.cacheDir, "roh_${System.currentTimeMillis()}.mp4")
         nimmtAuf = true
         pausiert = false
@@ -395,8 +442,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         if (ereignis.hasError() && ereignis.error != VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA || !roh.exists()) {
                             roh.delete()
                         } else {
-                            if (art == Modus.ZEITRAFFER) umrechnen(roh, maxOf(15f, dauerMs / 1000f / 30f))
-                            else zeitlupe(roh, zeitlupeFps.coerceAtLeast(60) / 30f)
+                            zeitlupe(roh, zeitlupeFps.coerceAtLeast(60) / 30f)
                         }
                     }
                     else -> Unit
@@ -456,50 +502,6 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
     }
 
-    /** Tempo ändern (media3): Zeitraffer schneller und auf 30 Bilder/s ausgedünnt, Zeitlupe langsamer. */
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun umrechnen(roh: java.io.File, tempo: Float) {
-        verarbeitet = true
-        val aus = java.io.File(context.cacheDir, "fertig_${System.currentTimeMillis()}.mp4")
-        val effekte = androidx.media3.transformer.Effects(
-            emptyList(),
-            listOf(
-                androidx.media3.effect.SpeedChangeEffect(tempo),
-                androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(30f),
-            ),
-        )
-        val stueck = androidx.media3.transformer.EditedMediaItem.Builder(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(roh)))
-            .setRemoveAudio(true)
-            .setEffects(effekte)
-            .build()
-        val fertig = { ok: Boolean ->
-            arbeiter.execute {
-                // Nie eine Aufnahme verlieren: misslingt das Umrechnen, kommt das Original in die Mediathek
-                speichereVideo(if (ok) aus else roh)
-                if (!ok) haupt.execute { fehler = context.getString(io.github.veritasx1.licam.R.string.timelapse_fallback) }
-                roh.delete()
-                aus.delete()
-                ladeLetzte()
-                haupt.execute { verarbeitet = false }
-            }
-        }
-        androidx.media3.transformer.Transformer.Builder(context)
-            .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
-            .addListener(object : androidx.media3.transformer.Transformer.Listener {
-                override fun onCompleted(c: androidx.media3.transformer.Composition, r: androidx.media3.transformer.ExportResult) = fertig(true)
-                override fun onError(
-                    c: androidx.media3.transformer.Composition,
-                    r: androidx.media3.transformer.ExportResult,
-                    e: androidx.media3.transformer.ExportException,
-                ) {
-                    Log.w(TAG, "Umrechnen fehlgeschlagen", e)
-                    fertig(false)
-                }
-            })
-            .build()
-            .start(stueck, aus.absolutePath)
-    }
-
     private fun speichereVideo(datei: java.io.File) {
         val resolver = context.contentResolver
         val uri = resolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, Ablage.videoWerte()) ?: return
@@ -507,6 +509,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     }
 
     fun videoStopp() {
+        if (zeitraffer != null) {
+            zeitrafferStopp()
+            return
+        }
         aufnahme?.stop()
         if (einstellungen.ausloeserton) ton.play(MediaActionSound.STOP_VIDEO_RECORDING)
         if (!modus.video || blitz != Blitz.EIN) camera?.cameraControl?.enableTorch(false)
@@ -562,7 +568,15 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             // Zeitlupe: höchste Bildrate, die das Gerät in einer normalen Sitzung anbietet (K10)
             if (modus == Modus.ZEITLUPE && zeitlupeFps >= 60) setTargetFrameRate(android.util.Range(zeitlupeFps, zeitlupeFps))
         }.build()
-        val analyse = if (!video && einstellungen.qrScannen) {
+        val analyse = if (modus == Modus.ZEITRAFFER) {
+            // Zeitraffer schreibt Bilder der Analyse selbst (ZeitrafferAufnahme) – kein Video-Encoder der Kamera
+            ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                .setResolutionSelector(aufloesung)
+                .setTargetRotation(drehung)
+                .build().also { it.setAnalyzer(analyseArbeiter) { bild -> bild.use { zeitraffer?.bild(it) } } }
+        } else if (!video && einstellungen.qrScannen) {
             ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(aufloesung)
@@ -572,7 +586,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
         p.unbindAll()
         val cam = try {
-            p.bindToLifecycle(owner, selektor, gruppe(preview, capture, videoCapture, analyse))
+            p.bindToLifecycle(owner, selektor, gruppe(preview, capture, if (modus == Modus.ZEITRAFFER) null else videoCapture, analyse))
         } catch (e: IllegalArgumentException) {
             // Das Gerät schafft nicht alle Ströme zugleich: ohne QR-Analyse
             Log.i(TAG, "Ohne QR-Analyse gebunden: ${e.message}")

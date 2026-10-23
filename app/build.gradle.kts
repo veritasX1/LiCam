@@ -13,8 +13,8 @@ android {
         // LiUI/LiMaterial (Glas, Fensterunschärfe) brauchen Android 12
         minSdk = 31
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.4.1"
+        versionCode = 10
+        versionName = "0.4.2"
     }
 
     buildTypes {
@@ -66,10 +66,6 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     // EXIF beim Anwenden eines Stils erhalten (K11)
     implementation("androidx.exifinterface:exifinterface:1.3.7")
-    // Zeitlupe und Zeitraffer: aufgenommenes Video im Tempo umrechnen (K10), wie Schmalfilm, liegt im Cache
-    implementation("androidx.media3:media3-transformer:1.9.0")
-    implementation("androidx.media3:media3-effect:1.9.0")
-    implementation("androidx.media3:media3-common:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")
 }

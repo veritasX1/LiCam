@@ -153,7 +153,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** HDR-/Nachtbilder werden für sich verrechnet, normale Fotos warten nicht dahinter. */
     private val rechenArbeiter = Executors.newSingleThreadExecutor()
     private val haupt = ContextCompat.getMainExecutor(context)
-    private val ton = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) }
+    private val ton = MediaActionSound().apply { load(MediaActionSound.START_VIDEO_RECORDING) }
+    private val klick = Ausloeserklick(context)
     private val qr = QrLeser { text -> haupt.execute { qrText = text } }
 
     private val lage = object : OrientationEventListener(context) {
@@ -194,6 +195,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         analyseArbeiter.shutdown()
         rechenArbeiter.shutdown()
         ton.release()
+        klick.freigeben()
     }
 
     /** Höchste Bildrate für die Zeitlupe (0 = das Gerät kann keine ≥ 60 Bilder/s, Modus fehlt dann im Rad). */
@@ -921,7 +923,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Auslöserton (abschaltbar, außer wo das Land ihn verlangt) und das kurze Abdunkeln. */
     private fun rueckmeldung(ton: Boolean = true) {
         ausloeseZaehler++
-        if (ton && (einstellungen.ausloeserton || MediaActionSound.mustPlayShutterSound())) this.ton.play(MediaActionSound.SHUTTER_CLICK)
+        // eigener Klick statt des Systemtons (bda9d7f7)
+        if (ton && (einstellungen.ausloeserton || MediaActionSound.mustPlayShutterSound())) klick.spielen()
     }
 
     /** Ort nur auf ausdrücklichen Wunsch und nur der zuletzt bekannte – LiCam fragt keinen Dienst. */

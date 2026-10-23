@@ -732,6 +732,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         val fotoAufloesung = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
             .setResolutionStrategy(androidx.camera.core.resolutionselector.ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+            // Hohe Sensorauflösungen (z. B. 4080 × 3072) gibt CameraX nur frei, wenn sie vor der Bildrate stehen dürfen
+            .setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
             .build()
         val capture = ImageCapture.Builder()
             .setResolutionSelector(fotoAufloesung)
@@ -826,6 +828,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         this.video = if (video || mitVideo) videoCapture else null
         this.analyse = analyse
         hatBlitz = cam.cameraInfo.hasFlashUnit()
+        Log.i(TAG, "Gebunden: $modus, Foto ${foto?.resolutionInfo?.resolution}, Sucher ${preview.resolutionInfo?.resolution}, Analyse ${analyse?.resolutionInfo?.resolution}")
         cam.cameraInfo.zoomState.value?.let {
             zoomMin = it.minZoomRatio
             zoomMax = it.maxZoomRatio

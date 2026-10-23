@@ -597,9 +597,23 @@ private fun Ausloeser(kamera: Kamera, z: Zustand, modifier: Modifier, ausloesen:
                     var gehalten = false
                     var bewegt = 0f
                     val beginn = start.uptimeMillis
+                    val fotoBeiStart = kamera.modus == Modus.FOTO && !laeuft
+                    var jetzt = beginn
                     while (true) {
-                        val event = awaitPointerEvent()
+                        // Ein ruhiger Finger liefert keine Ereignisse: das Halten über eine Zeitgrenze erkennen, nicht erst
+                        // beim nächsten Ereignis (Michelle 0.7.1: 3,5 s halten ergab ein Foto)
+                        val warten = if (fotoBeiStart && !gehalten && !serie) (lang - (jetzt - beginn)).coerceAtLeast(1L) else null
+                        val event = if (warten == null) awaitPointerEvent() else withTimeoutOrNull(warten) { awaitPointerEvent() }
+                        if (event == null) {
+                            jetzt = beginn + lang
+                            gehalten = true
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            z.quickTake = true
+                            kamera.quickTakeStart()
+                            continue
+                        }
                         val c = event.changes.firstOrNull { it.id == start.id } ?: break
+                        jetzt = c.uptimeMillis
                         if (!c.pressed) break
                         bewegt += c.positionChange().x
                         c.consume()

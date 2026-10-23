@@ -114,7 +114,7 @@ fun Werkzeugmenue(
                     // Miniatur und Wechsel ab; dunkles Glas, durch das das Livebild leicht scheint (Michelle 0.8.12)
                     .padding(start = 6.dp, end = 6.dp, bottom = 8.dp)
                     .background(Color(0xB3202022), RoundedCornerShape(40.dp))
-                    .glas(RoundedCornerShape(40.dp))
+                    .glas(RoundedCornerShape(40.dp), druecken = false)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                     .pointerInput(Unit) {
                         var summe = 0f
@@ -387,7 +387,7 @@ private fun Pad(kamera: Kamera) {
     Box(
         Modifier
             .size(seite)
-            .glas(RoundedCornerShape(18.dp), brechen = false)
+            .glas(RoundedCornerShape(18.dp), brechen = false, druecken = false)
             .pointerInput(Unit) {
                 fun setzen(p: androidx.compose.ui.geometry.Offset) {
                     kamera.stilFarbe = (p.x / size.width * 2f - 1f).coerceIn(-1f, 1f)

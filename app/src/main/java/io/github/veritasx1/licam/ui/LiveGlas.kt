@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import io.github.veritasx1.licam.camera.Messschalter
 import li.material.LiGlas
 import li.material.LiMaterialRegel
+import li.material.liDruecken
 
 /**
  * Liquid Glass über dem Livebild (Olaf 23.10.: „bitte denkt an das liquid glass“, dann „wirkt die reflexion wie mit
@@ -200,14 +201,23 @@ fun LiveGlasQuelle(glas: LiveGlas, vorschau: PreviewView) {
  * darüber Tönung, Lichtkante und Rand aus LiGlas. Ohne Quelle, unter Android 13 oder mit abgeschalteter Unschärfe
  * bleibt die flache Fläche ([glasFlach]). [brechen] = false für Glas auf deckendem Grund (Werkzeugmenü): dort ist
  * das Livebild nicht zu sehen, die Brechung kostete nur Bildzeit (Michelle 0.8.11: Menü offen 86 % zu spät).
+ * [druecken] = false für Flächen, die man nicht antippt (Menüfeld, Regler-Pad).
  */
-fun Modifier.glas(form: Shape, hell: Boolean = false, art: LiGlas = LiGlas.KLEIN, brechen: Boolean = true): Modifier = composed {
+fun Modifier.glas(
+    form: Shape,
+    hell: Boolean = false,
+    art: LiGlas = LiGlas.KLEIN,
+    brechen: Boolean = true,
+    druecken: Boolean = true,
+): Modifier = composed {
     val quelle = LocalLiveGlas.current
     val context = LocalContext.current
+    // Berührung wie Apple .interactive(): anschwellen und Licht unter dem Finger (LiBewegung, e6d0ae72)
+    val basis = if (druecken) liDruecken(form) else this
     if (quelle == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !LiGlas.moeglich() ||
         !LiMaterialRegel.unschaerfeMoeglich(context)
     ) {
-        return@composed glasFlach(form, hell)
+        return@composed basis.glasFlach(form, hell)
     }
     val schluessel = remember { Any() }
     DisposableEffect(quelle) { onDispose { quelle.entferne(schluessel) } }
@@ -217,7 +227,7 @@ fun Modifier.glas(form: Shape, hell: Boolean = false, art: LiGlas = LiGlas.KLEIN
     val fenster = remember { RectF() }
     val pfad = remember { Path() }
     val toenung = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    this
+    basis
         // Eigene Ebene: Lichtkante und Rand (AGSL) werden nur bei Änderung neu gerechnet. Ohne sie zeichnet HWUI mit
         // jedem Kamerabild alle Glasflächen neu (Michelle 0.8.12: Menü offen 78 %, auch ohne Brechung)
         .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }

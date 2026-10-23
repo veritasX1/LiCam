@@ -267,6 +267,16 @@ fun KameraSchirm(
             z.fokus?.let { Fokusrahmen(it, z.fokusZeit, kamera, onAus = { if (!kamera.gesperrt) z.fokus = null }) }
             AusloeseBlitz(kamera.ausloeseZaehler)
             if (kamera.modus == Modus.PANO) PanoFuehrung(kamera)
+            if (kamera.mehrbildFertig >= 0) {
+                // Mehrbild läuft (HDR/Nacht): ruhig halten, Fortschritt
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    BasicText(stringResource(R.string.hold_still), style = TextStyle(color = KameraGelb, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
+                    BasicText(
+                        if (kamera.mehrbildFertig < kamera.mehrbildGesamt) "${kamera.mehrbildFertig + 1} / ${kamera.mehrbildGesamt}" else "…",
+                        style = TextStyle(color = Color.White, fontSize = 15.sp),
+                    )
+                }
+            }
             if (z.countdown > 0) {
                 BasicText(
                     z.countdown.toString(),
@@ -320,6 +330,13 @@ fun KameraSchirm(
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // Nachtmodus erscheint von selbst, sobald es dunkel ist (iOS), auch wenn er nicht in der Leiste steht
+                    if (kamera.modus == Modus.FOTO && kamera.dunkel && Werkzeug.NACHT !in einstellungen.leiste(kamera.modus)) {
+                        Knopf(
+                            if (kamera.nachtAuto) Symbol.MOND else Symbol.MOND_AUS, stringResource(R.string.tool_night),
+                            farbe = if (kamera.nachtAktiv) KameraGelb else Color.White, onLang = bearbeitenOeffnen,
+                        ) { kamera.nachtAuto = !kamera.nachtAuto }
+                    }
                     for (w in einstellungen.leiste(kamera.modus)) {
                         when (w) {
                             Werkzeug.BLITZ -> if (kamera.hatBlitz) Knopf(
@@ -340,6 +357,14 @@ fun KameraSchirm(
                                 farbe = if (kamera.stil != io.github.veritasx1.licam.data.Stil.STANDARD) KameraGelb else Color.White,
                                 onLang = bearbeitenOeffnen,
                             ) { z.menue = true }
+                            Werkzeug.NACHT -> if (kamera.modus == Modus.FOTO) Knopf(
+                                if (kamera.nachtAuto) Symbol.MOND else Symbol.MOND_AUS, stringResource(R.string.tool_night),
+                                farbe = if (kamera.nachtAktiv) KameraGelb else Color.White, onLang = bearbeitenOeffnen,
+                            ) { kamera.nachtAuto = !kamera.nachtAuto }
+                            Werkzeug.HDR -> if (kamera.modus == Modus.FOTO) Knopf(
+                                Symbol.HDR, stringResource(R.string.tool_hdr),
+                                farbe = if (kamera.hdr) KameraGelb else Color.White, onLang = bearbeitenOeffnen,
+                            ) { kamera.hdr = !kamera.hdr }
                             Werkzeug.BELICHTUNG -> Knopf(
                                 Symbol.SONNE, stringResource(R.string.tool_exposure), farbe = if (kamera.belichtung != 0) KameraGelb else Color.White,
                                 onLang = bearbeitenOeffnen,
@@ -430,6 +455,22 @@ fun KameraSchirm(
             einstellungen = einstellungen,
             bearbeitenStart = z.bearbeiten,
         )
+    }
+
+    // Helligkeit des Suchers alle 1,5 s: dunkel → Nachtmodus wird angeboten (mit Abstand gegen Flackern)
+    LaunchedEffect(kamera.modus) {
+        while (kamera.modus == Modus.FOTO) {
+            delay(1500)
+            val bild = kamera.vorschau.bitmap ?: continue
+            val klein = android.graphics.Bitmap.createScaledBitmap(bild, 16, 16, true)
+            var summe = 0f
+            for (y in 0 until 16) for (x in 0 until 16) {
+                val p = klein.getPixel(x, y)
+                summe += (0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)) / 255f
+            }
+            val hell = summe / 256f
+            kamera.dunkel = if (kamera.dunkel) hell < 0.22f else hell < 0.14f
+        }
     }
 
     LaunchedEffect(z.fokusZeit) {

@@ -80,4 +80,7 @@
     <string name="saved_failed">The capture could not be saved</string>
     <string name="slowmo_fallback">The slow motion could not be converted; the video was saved at normal speed.</string>
     <string name="pano_too_short">Not enough movement – move the device in the direction of the arrow after starting.</string>
+    <string name="tool_night">Night Mode</string>
+    <string name="tool_hdr">HDR</string>
+    <string name="hold_still">Hold still</string>
 </resources>

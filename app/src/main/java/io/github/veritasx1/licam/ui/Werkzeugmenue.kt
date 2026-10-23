@@ -165,6 +165,12 @@ fun Werkzeugmenue(
                         }
                         Werkzeug.BELICHTUNG -> Belichtung(kamera)
                         Werkzeug.STILE -> Stile(kamera)
+                        Werkzeug.NACHT -> Auswahl(listOf(stringResource(R.string.flash_auto), stringResource(R.string.flash_off)), if (kamera.nachtAuto) 0 else 1) {
+                            kamera.nachtAuto = it == 0; gewaehlt = null
+                        }
+                        Werkzeug.HDR -> Auswahl(listOf(stringResource(R.string.flash_on), stringResource(R.string.flash_off)), if (kamera.hdr) 0 else 1) {
+                            kamera.hdr = it == 0; gewaehlt = null
+                        }
                     }
                 }
             }
@@ -176,7 +182,7 @@ fun Werkzeugmenue(
 private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, waehlen: (Werkzeug) -> Unit) {
     val werkzeuge = buildList {
         if (kamera.hatBlitz) add(Werkzeug.BLITZ)
-        if (kamera.modus == Modus.FOTO) { add(Werkzeug.TIMER); add(Werkzeug.FORMAT); add(Werkzeug.STILE) }
+        if (kamera.modus == Modus.FOTO) { add(Werkzeug.TIMER); add(Werkzeug.FORMAT); add(Werkzeug.STILE); add(Werkzeug.NACHT); add(Werkzeug.HDR) }
         if (kamera.belichtungMax > kamera.belichtungMin) add(Werkzeug.BELICHTUNG)
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -193,6 +199,9 @@ private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, waehl
                         Werkzeug.FORMAT -> Triple(Symbol.FORMAT, stringResource(R.string.tool_ratio), kamera.format.text)
                         Werkzeug.BELICHTUNG -> Triple(Symbol.SONNE, stringResource(R.string.tool_exposure), ev(kamera))
                         Werkzeug.STILE -> Triple(Symbol.STILE, stringResource(R.string.tool_styles), stringResource(kamera.stil.titel))
+                        Werkzeug.NACHT -> Triple(if (kamera.nachtAuto) Symbol.MOND else Symbol.MOND_AUS, stringResource(R.string.tool_night),
+                            stringResource(if (kamera.nachtAuto) R.string.flash_auto else R.string.flash_off))
+                        Werkzeug.HDR -> Triple(Symbol.HDR, stringResource(R.string.tool_hdr), stringResource(if (kamera.hdr) R.string.flash_on else R.string.flash_off))
                     }
                     Box(Modifier.weight(1f)) {
                         Column(

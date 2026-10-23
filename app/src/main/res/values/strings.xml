@@ -81,4 +81,7 @@
     <string name="saved_failed">Aufnahme konnte nicht gesichert werden</string>
     <string name="slowmo_fallback">Die Zeitlupe ließ sich nicht umrechnen, das Video ist in normaler Geschwindigkeit gesichert.</string>
     <string name="pano_too_short">Zu wenig geschwenkt – bewege das Gerät nach dem Start in Pfeilrichtung.</string>
+    <string name="tool_night">Nachtmodus</string>
+    <string name="tool_hdr">HDR</string>
+    <string name="hold_still">Ruhig halten</string>
 </resources>

@@ -115,6 +115,20 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     var ultraweitFaktor by mutableStateOf<Float?>(null)
         private set
     private var ultraweitSelektor: CameraSelector? = null
+    // ---------- HDR und Nachtmodus (K12) ----------
+    /** HDR aus drei Belichtungen; ab Werk aus, weil die eigene Verrechnung ein paar Sekunden braucht. */
+    var hdr by mutableStateOf(false)
+    /** Nachtmodus automatisch bei wenig Licht (iOS: „schaltet sich automatisch ein“), abschaltbar per Mond. */
+    var nachtAuto by mutableStateOf(true)
+    /** Die Oberfläche misst die Helligkeit des Suchers und meldet, ob es dunkel ist. */
+    var dunkel by mutableStateOf(false)
+    val nachtAktiv get() = modus == Modus.FOTO && nachtAuto && dunkel && !front
+    /** Mehrbild-Aufnahme läuft: Anzahl fertiger Bilder von [mehrbildGesamt], dann Verrechnen. */
+    var mehrbildFertig by mutableIntStateOf(-1)
+        private set
+    var mehrbildGesamt by mutableIntStateOf(0)
+        private set
+
     /** Fotografischer Stil (K11): gilt bis zur Änderung oder bis die App geschlossen wird (H-Stile). */
     var stil by mutableStateOf(io.github.veritasx1.licam.data.Stil.STANDARD)
     var stilTon by mutableFloatStateOf(0f)
@@ -284,6 +298,11 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Foto mit Auslöser, Lautstärketaste oder Timer. */
     fun foto(fertig: (Uri?) -> Unit = {}) {
         val capture = foto ?: return
+        if (mehrbildFertig >= 0) return
+        if (modus == Modus.FOTO && (nachtAktiv || hdr)) {
+            mehrbild(capture, nacht = nachtAktiv)
+            return
+        }
         rueckmeldung()
         // Miniatur sofort aus dem Sucherbild, die Datei braucht länger (Michelle 0.1.0: ≈ 3 s)
         vorschau.bitmap?.let { b ->
@@ -303,6 +322,97 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 haupt.execute { fehler = e.message; fertig(null) }
             }
         })
+    }
+
+    /**
+     * Mehrere Bilder in den Speicher (K12): HDR −2/0/+2 EV, Nacht vier gleiche. Danach auf dem Arbeitsfaden
+     * zusammenführen (Mehrbild) und als JPEG mit Drehung, Ort und Stil sichern.
+     */
+    private fun mehrbild(capture: ImageCapture, nacht: Boolean) {
+        val schritt = belichtungSchritt.takeIf { it > 0f } ?: return foto0(capture)
+        val zweiEv = (2f / schritt).roundToInt()
+        val reihe: List<Int?> = if (nacht) List(4) { null }
+        else listOf(-zweiEv, 0, zweiEv).map { (belichtung + it).coerceIn(belichtungMin, belichtungMax) }
+        val vorher = belichtung
+        val bilder = ArrayList<ByteArray>()
+        var drehungBild = 0
+        mehrbildGesamt = reihe.size
+        mehrbildFertig = 0
+        rueckmeldung()
+        fun weiter(i: Int) {
+            if (i >= reihe.size) {
+                camera?.cameraControl?.setExposureCompensationIndex(vorher)
+                verrechnen(bilder, nacht, drehungBild)
+                return
+            }
+            val ev = reihe[i]
+            val aufnehmen = {
+                capture.takePicture(arbeiter, object : ImageCapture.OnImageCapturedCallback() {
+                    override fun onCaptureSuccess(image: androidx.camera.core.ImageProxy) {
+                        val puffer = image.planes[0].buffer
+                        bilder += ByteArray(puffer.remaining()).also { puffer.get(it) }
+                        drehungBild = image.imageInfo.rotationDegrees
+                        image.close()
+                        haupt.execute { mehrbildFertig = i + 1; weiter(i + 1) }
+                    }
+
+                    override fun onError(e: ImageCaptureException) {
+                        Log.w(TAG, "Mehrbild: Aufnahme $i", e)
+                        haupt.execute { weiter(i + 1) }
+                    }
+                })
+            }
+            if (ev != null) {
+                // Belichtung umstellen und kurz einschwingen lassen
+                camera?.cameraControl?.setExposureCompensationIndex(ev)
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ aufnehmen() }, 350)
+            } else {
+                aufnehmen()
+            }
+        }
+        weiter(0)
+    }
+
+    private fun foto0(capture: ImageCapture) {
+        capture.takePicture(ausgabe(), arbeiter, object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(output: ImageCapture.OutputFileResults) { gestalten(output.savedUri); ladeLetzte() }
+            override fun onError(e: ImageCaptureException) = Unit
+        })
+    }
+
+    private fun verrechnen(bilder: List<ByteArray>, nacht: Boolean, drehungBild: Int) {
+        arbeiter.execute {
+            val bild = runCatching { if (nacht) Mehrbild.nacht(bilder) else Mehrbild.hdr(bilder) }
+                .onFailure { Log.w(TAG, "Mehrbild nicht verrechnet", it) }.getOrNull()
+            // Notfalls das mittlere Bild unverändert sichern – nie eine Aufnahme verlieren
+            val jpeg = bild?.let { b -> java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it); b.recycle() }.toByteArray() }
+                ?: bilder.getOrNull(bilder.size / 2)
+            if (jpeg != null) {
+                val resolver = context.contentResolver
+                resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, Ablage.fotoWerte())?.let { uri ->
+                    resolver.openOutputStream(uri)?.use { it.write(jpeg) }
+                    if (bild != null) runCatching {
+                        resolver.openFileDescriptor(uri, "rw")?.use { fd ->
+                            val exif = androidx.exifinterface.media.ExifInterface(fd.fileDescriptor)
+                            exif.setAttribute(
+                                androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                                when (drehungBild) {
+                                    90 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90
+                                    180 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180
+                                    270 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270
+                                    else -> androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+                                }.toString(),
+                            )
+                            if (einstellungen.ortsangabe) ort()?.let { exif.setGpsInfo(it) }
+                            exif.saveAttributes()
+                        }
+                    }
+                    gestalten(uri)
+                }
+            }
+            ladeLetzte()
+            haupt.execute { mehrbildFertig = -1 }
+        }
     }
 
     private var serieLaeuft = false

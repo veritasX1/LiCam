@@ -21,7 +21,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Eigene Linienzeichnungen im Stil der SF Symbols (nichts von Apple übernommen), auf ein 24er-Raster gezeichnet. */
-enum class Symbol { STILE, BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN }
+enum class Symbol { MOND, MOND_AUS, HDR, STILE, BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN }
 
 @Composable
 fun SymbolBild(symbol: Symbol, modifier: Modifier = Modifier, groesse: Dp = 22.dp, farbe: Color = Color.White) {
@@ -47,6 +47,21 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
                 drawPath(pfad(17f to 23f, 20f to 15f, 23f to 23f), farbe, style = a)
                 drawLine(farbe, p(18.2f, 20f), p(21.8f, 20f), strokeWidth = 1.4f * e)
             }
+        }
+        Symbol.MOND, Symbol.MOND_AUS -> {
+            // Sichel: großer Kreis, ein versetzter Kreis schneidet heraus
+            val sichel = Path().apply {
+                addOval(androidx.compose.ui.geometry.Rect(p(3f, 3f), Size(18f * e, 18f * e)))
+                val aus = Path().apply { addOval(androidx.compose.ui.geometry.Rect(p(9f, 0f), Size(16f * e, 16f * e))) }
+                op(this, aus, androidx.compose.ui.graphics.PathOperation.Difference)
+            }
+            drawPath(sichel, farbe, style = if (symbol == Symbol.MOND) Fill else strich)
+            if (symbol == Symbol.MOND_AUS) drawLine(farbe, p(4f, 3f), p(20f, 21f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+        }
+        Symbol.HDR -> {
+            // Kreis halb gefüllt: Helligkeitsumfang
+            drawCircle(farbe, 8.5f * e, p(12f, 12f), style = strich)
+            drawArc(farbe, 90f, 180f, true, p(3.5f, 3.5f), Size(17f * e, 17f * e), style = Fill)
         }
         Symbol.STILE -> {
             // drei versetzte Rahmen wie ein Stapel Looks

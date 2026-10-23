@@ -14,6 +14,9 @@ enum class Blitz { AUTO, EIN, AUS }
 /** Seitenverhältnis der Fotos (H-Werkz: 1:1 / 4:3 / 16:9). Breite : Höhe im Hochformat umgekehrt. */
 enum class Format(val text: String, val hoch: Float) { QUADRAT("1:1", 1f), VIER_DREI("4:3", 4f / 3f), SECHZEHN_NEUN("16:9", 16f / 9f) }
 
+/** Werkzeuge des Menüs, die auch in der Leiste über dem Rahmen stehen können (iOS 27, K8). */
+enum class Werkzeug { BLITZ, TIMER, FORMAT, BELICHTUNG }
+
 /** Videoformate, die das Gerät kann, wählt die Kamera; hier nur die Wahl (Recherche 1.6 „Videoformat“). */
 enum class VideoQualitaet(val text: String) { HD("HD"), FHD("1080p"), UHD("4K") }
 
@@ -22,6 +25,10 @@ enum class VideoQualitaet(val text: String) { HD("HD"), FHD("1080p"), UHD("4K") 
  * (Wertekompass). Gespeichert in SharedPreferences; Compose liest die Werte als State.
  */
 class Einstellungen(context: Context) {
+    companion object {
+        val GRUND_LEISTE = listOf(Werkzeug.BLITZ)
+    }
+
     private val prefs = context.getSharedPreferences("einstellungen", Context.MODE_PRIVATE)
 
     var raster by pref("raster", false)
@@ -45,6 +52,17 @@ class Einstellungen(context: Context) {
     var videoQualitaet: VideoQualitaet
         get() = runCatching { VideoQualitaet.valueOf(prefs.getString("video_qualitaet", null) ?: "") }.getOrDefault(VideoQualitaet.FHD)
         set(value) = prefs.edit().putString("video_qualitaet", value.name).apply()
+
+    private val leisten = mutableStateOf(mapOf<Modus, List<Werkzeug>>())
+
+    /** Werkzeuge über dem Rahmen je Modus (iOS 27 „Essentials“); ab Werk nur der Blitz (Live Photo kommt mit K9). */
+    fun leiste(modus: Modus): List<Werkzeug> = leisten.value[modus] ?: (prefs.getString("leiste_${modus.name}", null)
+        ?.split(',')?.mapNotNull { n -> Werkzeug.entries.firstOrNull { it.name == n } } ?: GRUND_LEISTE)
+
+    fun setzeLeiste(modus: Modus, werkzeuge: List<Werkzeug>) {
+        leisten.value = leisten.value + (modus to werkzeuge)
+        prefs.edit().putString("leiste_${modus.name}", werkzeuge.joinToString(",") { it.name }).apply()
+    }
 
     /** Ein Wahrheitswert als Compose-State, der sich selbst speichert. */
     private fun pref(key: String, werk: Boolean) = object : kotlin.properties.ReadWriteProperty<Any?, Boolean> {

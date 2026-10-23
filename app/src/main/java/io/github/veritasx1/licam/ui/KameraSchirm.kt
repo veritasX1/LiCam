@@ -87,6 +87,7 @@ import io.github.veritasx1.licam.data.Einstellungen
 import io.github.veritasx1.licam.data.Format
 import io.github.veritasx1.licam.data.Modus
 import io.github.veritasx1.licam.data.VideoQualitaet
+import io.github.veritasx1.licam.data.Werkzeug
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,6 +109,7 @@ private class Zustand {
     var quickTake by mutableStateOf(false)
     var quickTakeGesperrt by mutableStateOf(false)
     var zoomRad by mutableStateOf(false)
+    var bearbeiten by mutableStateOf(false)
 }
 
 /**
@@ -270,21 +272,40 @@ fun KameraSchirm(
                         style = weiss,
                     )
                 }
+                // Werkzeuge über dem Rahmen (iOS 27, K8): je Modus anpassbar; lang drücken = bearbeiten
                 Row(
                     Modifier
                         .align(Alignment.CenterEnd)
                         .glas(RoundedCornerShape(50))
+                        .pointerInput(Unit) {
+                            detectTapGestures(onLongPress = {
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                z.bearbeiten = true
+                                z.menue = true
+                            })
+                        }
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (kamera.hatBlitz) {
-                        Knopf(
-                            when (kamera.blitz) { Blitz.AUTO -> Symbol.BLITZ_AUTO; Blitz.EIN -> Symbol.BLITZ; Blitz.AUS -> Symbol.BLITZ_AUS },
-                            stringResource(R.string.tool_flash),
-                            farbe = if (kamera.blitz == Blitz.EIN) KameraGelb else Color.White,
-                        ) { kamera.naechsterBlitz() }
+                    for (w in einstellungen.leiste(kamera.modus)) {
+                        when (w) {
+                            Werkzeug.BLITZ -> if (kamera.hatBlitz) Knopf(
+                                when (kamera.blitz) { Blitz.AUTO -> Symbol.BLITZ_AUTO; Blitz.EIN -> Symbol.BLITZ; Blitz.AUS -> Symbol.BLITZ_AUS },
+                                stringResource(R.string.tool_flash),
+                                farbe = if (kamera.blitz != Blitz.AUS) KameraGelb else Color.White, // iPhone: Auto und Ein gelb (Michelle 0.1.1)
+                            ) { kamera.naechsterBlitz() }
+                            Werkzeug.TIMER -> if (kamera.modus == Modus.FOTO) Knopf(
+                                Symbol.TIMER, stringResource(R.string.tool_timer), farbe = if (z.timer > 0) KameraGelb else Color.White,
+                            ) { z.timer = when (z.timer) { 0 -> 3; 3 -> 10; else -> 0 } }
+                            Werkzeug.FORMAT -> if (kamera.modus == Modus.FOTO) Knopf(Symbol.FORMAT, stringResource(R.string.tool_ratio)) {
+                                kamera.setzeFormat(Format.entries[(kamera.format.ordinal + 1) % Format.entries.size])
+                            }
+                            Werkzeug.BELICHTUNG -> Knopf(
+                                Symbol.SONNE, stringResource(R.string.tool_exposure), farbe = if (kamera.belichtung != 0) KameraGelb else Color.White,
+                            ) { z.menue = true }
+                        }
                     }
-                    Knopf(Symbol.MEHR, stringResource(R.string.menu)) { z.menue = !z.menue }
+                    Knopf(Symbol.MEHR, stringResource(R.string.menu)) { z.bearbeiten = false; z.menue = !z.menue }
                 }
             }
             if (kamera.gesperrt) {
@@ -347,8 +368,10 @@ fun KameraSchirm(
             kamera = kamera,
             timer = z.timer,
             setzeTimer = { z.timer = it },
-            schliessen = { z.menue = false },
+            schliessen = { z.menue = false; z.bearbeiten = false },
             zuEinstellungen = { z.menue = false; zuEinstellungen() },
+            einstellungen = einstellungen,
+            bearbeitenStart = z.bearbeiten,
         )
     }
 

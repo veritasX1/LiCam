@@ -8,6 +8,9 @@
     <string name="tool_exposure">Exposure</string>
     <string name="tool_close">Close</string>
     <string name="tool_reset">Reset</string>
+    <string name="tool_edit">Edit</string>
+    <string name="tool_done">Done</string>
+    <string name="tool_reset_essentials">Reset to Essentials</string>
     <string name="flash_auto">Auto</string>
     <string name="flash_on">On</string>
     <string name="flash_off">Off</string>

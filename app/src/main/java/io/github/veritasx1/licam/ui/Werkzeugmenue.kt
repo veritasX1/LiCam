@@ -49,10 +49,11 @@ import io.github.veritasx1.licam.R
 import io.github.veritasx1.licam.camera.Kamera
 import io.github.veritasx1.licam.data.Blitz
 import io.github.veritasx1.licam.data.Format
+import io.github.veritasx1.licam.data.Einstellungen
 import io.github.veritasx1.licam.data.Modus
+import io.github.veritasx1.licam.data.Werkzeug
 import kotlin.math.roundToInt
 
-private enum class Werkzeug { BLITZ, TIMER, FORMAT, BELICHTUNG }
 
 /**
  * Werkzeugmenü (H-Werkz, Recherche 1.4): Raster beschrifteter Glaskacheln über der unteren Zone; die gewählte Kachel
@@ -68,9 +69,14 @@ fun Werkzeugmenue(
     setzeTimer: (Int) -> Unit,
     schliessen: () -> Unit,
     zuEinstellungen: () -> Unit,
+    einstellungen: Einstellungen,
+    bearbeitenStart: Boolean,
 ) {
     var gewaehlt by remember { mutableStateOf<Werkzeug?>(null) }
+    // iOS 27 (K8): „Bearbeiten“ – Werkzeug antippen = über dem Rahmen hinzufügen, „–“ = entfernen, je Modus getrennt
+    var bearbeiten by remember(offen, bearbeitenStart) { mutableStateOf(offen && bearbeitenStart) }
     if (!offen && gewaehlt != null) gewaehlt = null
+    val leiste = einstellungen.leiste(kamera.modus)
     AnimatedVisibility(offen, enter = fadeIn(tween(160)), exit = fadeOut(tween(160))) {
         Box(
             Modifier
@@ -101,9 +107,16 @@ fun Werkzeugmenue(
                     .padding(16.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    RundKnopf(Symbol.SCHLIESSEN, stringResource(R.string.tool_close)) { if (gewaehlt != null) gewaehlt = null else schliessen() }
-                    Spacer(Modifier.weight(1f))
-                    RundKnopf(Symbol.ZAHNRAD, stringResource(R.string.settings), zuEinstellungen)
+                    if (bearbeiten) {
+                        Spacer(Modifier.weight(1f))
+                        TextKnopf(stringResource(R.string.tool_done), hell = true) { bearbeiten = false }
+                    } else {
+                        RundKnopf(Symbol.SCHLIESSEN, stringResource(R.string.tool_close)) { if (gewaehlt != null) gewaehlt = null else schliessen() }
+                        Spacer(Modifier.width(8.dp))
+                        if (gewaehlt == null) TextKnopf(stringResource(R.string.tool_edit)) { bearbeiten = true }
+                        Spacer(Modifier.weight(1f))
+                        RundKnopf(Symbol.ZAHNRAD, stringResource(R.string.settings), zuEinstellungen)
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 AnimatedContent(
@@ -112,7 +125,18 @@ fun Werkzeugmenue(
                     label = "werkzeug",
                 ) { w ->
                     when (w) {
-                        null -> Kacheln(kamera, timer) { gewaehlt = it }
+                        null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Kacheln(kamera, timer, if (bearbeiten) leiste else null) { w ->
+                                if (bearbeiten) einstellungen.setzeLeiste(kamera.modus, if (w in leiste) leiste - w else leiste + w)
+                                else gewaehlt = w
+                            }
+                            if (bearbeiten) {
+                                Spacer(Modifier.height(12.dp))
+                                TextKnopf(stringResource(R.string.tool_reset_essentials)) {
+                                    einstellungen.setzeLeiste(kamera.modus, Einstellungen.GRUND_LEISTE)
+                                }
+                            }
+                        }
                         Werkzeug.BLITZ -> Auswahl(
                             listOf(stringResource(R.string.flash_auto), stringResource(R.string.flash_on), stringResource(R.string.flash_off)),
                             kamera.blitz.ordinal,
@@ -133,7 +157,7 @@ fun Werkzeugmenue(
 }
 
 @Composable
-private fun Kacheln(kamera: Kamera, timer: Int, waehlen: (Werkzeug) -> Unit) {
+private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, waehlen: (Werkzeug) -> Unit) {
     val werkzeuge = buildList {
         if (kamera.hatBlitz) add(Werkzeug.BLITZ)
         if (kamera.modus == Modus.FOTO) { add(Werkzeug.TIMER); add(Werkzeug.FORMAT) }
@@ -153,18 +177,31 @@ private fun Kacheln(kamera: Kamera, timer: Int, waehlen: (Werkzeug) -> Unit) {
                         Werkzeug.FORMAT -> Triple(Symbol.FORMAT, stringResource(R.string.tool_ratio), kamera.format.text)
                         Werkzeug.BELICHTUNG -> Triple(Symbol.SONNE, stringResource(R.string.tool_exposure), ev(kamera))
                     }
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .glas(RoundedCornerShape(22.dp))
-                            .clickable { waehlen(w) }
-                            .padding(vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        SymbolBild(symbol, groesse = 24.dp)
-                        Spacer(Modifier.height(6.dp))
-                        BasicText(name, style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
-                        BasicText(wert, style = TextStyle(color = Color(0xB3FFFFFF), fontSize = 12.sp))
+                    Box(Modifier.weight(1f)) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .glas(RoundedCornerShape(22.dp))
+                                .clickable { waehlen(w) }
+                                .padding(vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            SymbolBild(symbol, groesse = 24.dp)
+                            Spacer(Modifier.height(6.dp))
+                            BasicText(name, style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+                            BasicText(wert, style = TextStyle(color = Color(0xB3FFFFFF), fontSize = 12.sp))
+                        }
+                        if (inLeiste != null) {
+                            // „–“ = steht über dem Rahmen, „+“ = hinzufügen
+                            val drin = w in inLeiste
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopStart)
+                                    .size(22.dp)
+                                    .background(if (drin) Color(0xFF8E8E93) else Color(0xFF34C759), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) { BasicText(if (drin) "–" else "+", style = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)) }
+                        }
                     }
                 }
                 repeat(3 - reihe.size) { Spacer(Modifier.weight(1f)) }
@@ -225,6 +262,18 @@ private fun Belichtung(kamera: Kamera) {
             style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
         )
     }
+}
+
+@Composable
+private fun TextKnopf(text: String, hell: Boolean = false, onClick: () -> Unit) {
+    BasicText(
+        text,
+        Modifier
+            .background(if (hell) Color(0xE6FFFFFF) else Color(0x26FFFFFF), RoundedCornerShape(50))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        style = TextStyle(color = if (hell) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+    )
 }
 
 @Composable

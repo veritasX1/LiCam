@@ -9,6 +9,9 @@
     <string name="tool_exposure">Belichtung</string>
     <string name="tool_close">Schließen</string>
     <string name="tool_reset">Zurücksetzen</string>
+    <string name="tool_edit">Bearbeiten</string>
+    <string name="tool_done">Fertig</string>
+    <string name="tool_reset_essentials">Auf Grundeinstellungen zurücksetzen</string>
     <string name="flash_auto">Automatisch</string>
     <string name="flash_on">Ein</string>
     <string name="flash_off">Aus</string>

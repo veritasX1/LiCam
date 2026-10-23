@@ -50,18 +50,34 @@ class LiveGlas {
     private val lage = IntArray(2)
     private val tvMatrix = Matrix()
 
+    private var roh: Bitmap? = null
+    private val zeichnen = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+    private val abbilden = Matrix()
+
+    /**
+     * Holt das Sucherbild als Bild genau des sichtbaren Rahmens: die Transformation der TextureView (Zuschnitt,
+     * Drehung) ist eingerechnet, abgeschnittene Teile fehlen (Michelle 0.8.7: Glas über dem schwarzen Rand zeigte Bild
+     * von außerhalb). Außerhalb dieses Bilds tasten die Glasflächen nichts ab (DECAL).
+     */
     fun holen(vorschau: PreviewView) {
         val tv = (0 until vorschau.childCount).map { vorschau.getChildAt(it) }.firstOrNull { it is TextureView } as? TextureView ?: return
         if (tv.width <= 0 || tv.height <= 0 || !tv.isAvailable) return
         val b = (tv.width / VERKLEINERUNG).coerceAtLeast(1)
         val h = (tv.height / VERKLEINERUNG).coerceAtLeast(1)
-        val ziel = bild?.takeIf { it.width == b && it.height == h } ?: Bitmap.createBitmap(b, h, Bitmap.Config.ARGB_8888)
-        tv.getBitmap(ziel)
-        bild = ziel
+        val r = roh?.takeIf { it.width == b && it.height == h } ?: Bitmap.createBitmap(b, h, Bitmap.Config.ARGB_8888).also { roh = it }
+        tv.getBitmap(r)
         tv.getTransform(tvMatrix)
+        // Rohbild (Ansichtsgröße/n, ohne Transformation) → sichtbarer Rahmen (Ansichtsgröße/n): S(n) · T · S(1/n)
+        val n = VERKLEINERUNG.toFloat()
+        abbilden.setScale(n, n)
+        abbilden.postConcat(tvMatrix)
+        abbilden.postScale(1f / n, 1f / n)
+        val sicht = bild?.takeIf { it.width == b && it.height == h } ?: Bitmap.createBitmap(b, h, Bitmap.Config.ARGB_8888)
+        sicht.eraseColor(android.graphics.Color.BLACK)
+        android.graphics.Canvas(sicht).drawBitmap(r, abbilden, zeichnen)
+        bild = sicht
         tv.getLocationInWindow(lage)
         zuFenster.setScale(tv.width.toFloat() / b, tv.height.toFloat() / h)
-        zuFenster.postConcat(tvMatrix)
         zuFenster.postTranslate(lage[0].toFloat(), lage[1].toFloat())
         takt++
     }
@@ -124,7 +140,8 @@ fun Modifier.glas(form: Shape, hell: Boolean = false, art: LiGlas = LiGlas.KLEIN
                 if (bild != null && n.isHardwareAccelerated) {
                     lokal.set(quelle.zuFenster)
                     lokal.postTranslate(-stand[0], -stand[1])
-                    val inhalt = BitmapShader(bild, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                    // DECAL: außerhalb des Sucherrahmens durchsichtig statt der Randpixel (Streifen, beige Fläche)
+                    val inhalt = BitmapShader(bild, Shader.TileMode.DECAL, Shader.TileMode.DECAL).apply {
                         setLocalMatrix(lokal)
                         // bilinear: sonst zeigt das Brechungsband die Pixelspalten der kleinen Fassung als Streifen
                         filterMode = BitmapShader.FILTER_MODE_LINEAR

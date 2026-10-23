@@ -114,7 +114,7 @@ fun Werkzeugmenue(
                     // Miniatur und Wechsel ganz ab – nichts scheint durch
                     .padding(start = 6.dp, end = 6.dp, bottom = 8.dp)
                     .background(Color(0xF0202022), RoundedCornerShape(40.dp))
-                    .glas(RoundedCornerShape(40.dp))
+                    .glas(RoundedCornerShape(40.dp), brechen = false)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                     .pointerInput(Unit) {
                         var summe = 0f
@@ -218,7 +218,7 @@ private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, zuEin
                             Box(
                                 Modifier
                                     .size(68.dp)
-                                    .glas(CircleShape)
+                                    .glas(CircleShape, brechen = false)
                                     .semantics { contentDescription = k.name }
                                     .clickable { k.tippen() },
                                 contentAlignment = Alignment.Center,
@@ -387,7 +387,7 @@ private fun Pad(kamera: Kamera) {
     Box(
         Modifier
             .size(seite)
-            .glas(RoundedCornerShape(18.dp))
+            .glas(RoundedCornerShape(18.dp), brechen = false)
             .pointerInput(Unit) {
                 fun setzen(p: androidx.compose.ui.geometry.Offset) {
                     kamera.stilFarbe = (p.x / size.width * 2f - 1f).coerceIn(-1f, 1f)

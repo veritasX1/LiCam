@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import io.github.veritasx1.licam.camera.Messschalter
 import li.material.LiGlas
 import li.material.LiMaterialRegel
 
@@ -196,9 +197,10 @@ fun LiveGlasQuelle(glas: LiveGlas, vorschau: PreviewView) {
 /**
  * Glasfläche: meldet ihre Lage an [LiveGlas] (die Brechung zeichnet die Vorschau in jedem Bild selbst) und zeichnet
  * darüber Tönung, Lichtkante und Rand aus LiGlas. Ohne Quelle, unter Android 13 oder mit abgeschalteter Unschärfe
- * bleibt die flache Fläche ([glasFlach]).
+ * bleibt die flache Fläche ([glasFlach]). [brechen] = false für Glas auf deckendem Grund (Werkzeugmenü): dort ist
+ * das Livebild nicht zu sehen, die Brechung kostete nur Bildzeit (Michelle 0.8.11: Menü offen 86 % zu spät).
  */
-fun Modifier.glas(form: Shape, hell: Boolean = false, art: LiGlas = LiGlas.KLEIN): Modifier = composed {
+fun Modifier.glas(form: Shape, hell: Boolean = false, art: LiGlas = LiGlas.KLEIN, brechen: Boolean = true): Modifier = composed {
     val quelle = LocalLiveGlas.current
     val context = LocalContext.current
     if (quelle == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !LiGlas.moeglich() ||
@@ -222,7 +224,7 @@ fun Modifier.glas(form: Shape, hell: Boolean = false, art: LiGlas = LiGlas.KLEIN
             val outline = form.createOutline(size, layoutDirection, this)
             val ecke = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: (size.minDimension / 2)
             fenster.set(stand[0], stand[1], stand[0] + size.width, stand[1] + size.height)
-            quelle.setze(schluessel, fenster, ecke)
+            if (brechen && Messschalter.glaseffekt) quelle.setze(schluessel, fenster, ecke)
             pfad.reset()
             pfad.addRoundRect(rect, ecke, ecke, Path.Direction.CW)
             drawIntoCanvas { canvas ->

@@ -41,6 +41,12 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
             val blitz = pfad(13.5f to 2f, 5f to 13.5f, 11f to 13.5f, 10f to 22f, 19f to 10f, 13f to 10f, zu = true)
             if (symbol == Symbol.BLITZ) drawPath(blitz, farbe, style = Fill) else drawPath(blitz, farbe, style = strich)
             if (symbol == Symbol.BLITZ_AUS) drawLine(farbe, p(4f, 3f), p(20f, 21f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+            if (symbol == Symbol.BLITZ_AUTO) {
+                // kleines „A“ unten rechts wie das Symbol für Auto-Blitz (Michelle 0.1.0)
+                val a = Stroke(width = 1.6f * e, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                drawPath(pfad(17f to 23f, 20f to 15f, 23f to 23f), farbe, style = a)
+                drawLine(farbe, p(18.2f, 20f), p(21.8f, 20f), strokeWidth = 1.4f * e)
+            }
         }
         Symbol.MEHR -> for (r in 0..1) for (c in 0..2) drawCircle(farbe, 1.6f * e, p(6f + 6f * c, 9f + 6f * r))
         Symbol.WECHSELN -> {

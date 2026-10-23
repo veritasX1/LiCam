@@ -156,6 +156,8 @@ fun KameraSchirm(
     }
 
     val aufnahmeLaeuft = kamera.nimmtAuf
+    // Zurück schließt zuerst das Menü, nicht die App (Michelle 0.1.0, K3)
+    androidx.activity.compose.BackHandler(enabled = z.menue) { z.menue = false }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -504,6 +506,7 @@ private fun Ausloeser(kamera: Kamera, z: Zustand, modifier: Modifier, ausloesen:
 private fun Zoomstufen(kamera: Kamera, z: Zustand) {
     val stufen = buildList {
         if (kamera.zoomMin < 0.95f) add(kamera.zoomMin.coerceAtLeast(0.5f))
+        else if (kamera.ultraweitFaktor != null) add(kamera.ultraweitFaktor!!)
         add(1f)
         if (kamera.zoomMax >= 2f) add(2f)
         if (kamera.zoomMax >= 5f) add(5f)
@@ -512,7 +515,9 @@ private fun Zoomstufen(kamera: Kamera, z: Zustand) {
         Spacer(Modifier.height(38.dp))
         return
     }
-    val aktiv = stufen.minByOrNull { abs(ln(it) - ln(kamera.zoom)) } ?: 1f
+    // Auf dem eigenen Ultraweitwinkel zählt dessen Faktor (z. B. 0,5) mal dem Zoom dort
+    val wirksam = if (kamera.ultraweit) (kamera.ultraweitFaktor ?: 1f) * kamera.zoom else kamera.zoom
+    val aktiv = stufen.minByOrNull { abs(ln(it) - ln(wirksam)) } ?: 1f
     var startZoom by remember { mutableFloatStateOf(1f) }
     Row(
         Modifier
@@ -528,6 +533,7 @@ private fun Zoomstufen(kamera: Kamera, z: Zustand) {
                     // waagrecht ziehen: 120 dp je Verdopplung, wie ein Drehrad unter dem Finger
                     val dx = change.position.x - change.previousPosition.x
                     startZoom *= 2f.pow(-dx / 120.dp.toPx())
+                    // Zoomrad auf dem Ultraweitwinkel: unter 1 bleibt es dort, darüber zurück zur Hauptkamera
                     kamera.setzeZoom(startZoom)
                 }
             },
@@ -536,12 +542,12 @@ private fun Zoomstufen(kamera: Kamera, z: Zustand) {
     ) {
         for (s in stufen) {
             val gewaehlt = s == aktiv
-            val text = if (gewaehlt) formatZoom(kamera.zoom) + "×" else formatZoom(s)
+            val text = if (gewaehlt) formatZoom(wirksam) + "×" else formatZoom(s)
             Box(
                 Modifier
                     .size(if (gewaehlt) 36.dp else 30.dp)
                     .background(Color(0x40000000), CircleShape)
-                    .clickable { kamera.setzeZoom(s) },
+                    .clickable { kamera.waehleStufe(s) },
                 contentAlignment = Alignment.Center,
             ) {
                 BasicText(text, style = weiss.copy(color = if (gewaehlt) KameraGelb else Color.White, fontSize = if (gewaehlt) 12.sp else 11.sp))

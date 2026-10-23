@@ -48,6 +48,7 @@ import io.github.veritasx1.licam.data.Format
 import io.github.veritasx1.licam.data.Modus
 import io.github.veritasx1.licam.data.VideoQualitaet
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /**
  * Die Kamera hinter dem Sucher (CameraX). Hält ihren Zustand als Compose-State, damit die Oberfläche ihn direkt zeigt.
@@ -107,6 +108,16 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     var ausloeseZaehler by mutableIntStateOf(0)
         private set
     var fehler by mutableStateOf<String?>(null)
+    /** Rückkamera mit eigenem Ultraweitwinkel (Android meldet es oft als getrennte Kamera, nicht als Zoom < 1). */
+    var ultraweit by mutableStateOf(false)
+        private set
+    /** Brennweite des Ultraweitwinkels relativ zur Hauptkamera (z. B. 0,5), null = keins gefunden. */
+    var ultraweitFaktor by mutableStateOf<Float?>(null)
+        private set
+    private var ultraweitSelektor: CameraSelector? = null
+    private var ultraweitGesucht = false
+    /** Zoom, mit dem die nächste Bindung beginnt (Wechsel zwischen Ultraweitwinkel und Hauptkamera). */
+    private var zielZoom = 1f
 
     private var provider: ProcessCameraProvider? = null
     private var camera: Camera? = null
@@ -171,7 +182,29 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun wechseln() {
         if (nimmtAuf) return
         front = !front
+        ultraweit = false
+        zielZoom = 1f
         binden()
+    }
+
+    /** Zoomstufe antippen: die Stufe des eigenen Ultraweitwinkels wechselt die Kamera, alle anderen zoomen. */
+    fun waehleStufe(stufe: Float) {
+        val uw = ultraweitFaktor
+        if (uw != null && zoomMin >= 0.95f && kotlin.math.abs(stufe - uw) < 0.01f) {
+            if (!ultraweit && !nimmtAuf) {
+                ultraweit = true
+                zielZoom = 1f
+                binden()
+            }
+            return
+        }
+        if (ultraweit && !nimmtAuf) {
+            ultraweit = false
+            zielZoom = stufe
+            binden()
+            return
+        }
+        setzeZoom(stufe)
     }
 
     fun setzeBlitz(neu: Blitz) {
@@ -230,6 +263,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun foto(fertig: (Uri?) -> Unit = {}) {
         val capture = foto ?: return
         rueckmeldung()
+        // Miniatur sofort aus dem Sucherbild, die Datei braucht länger (Michelle 0.1.0: ≈ 3 s)
+        vorschau.bitmap?.let { b ->
+            val kante = 192
+            val s = kante.toFloat() / minOf(b.width, b.height)
+            letzte = Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true)
+        }
         capture.takePicture(ausgabe(), arbeiter, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                 ladeLetzte()
@@ -328,7 +367,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
 
     private fun binden() {
         val p = provider ?: return
-        val selektor = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        sucheUltraweit(p)
+        val selektor = when {
+            front -> CameraSelector.DEFAULT_FRONT_CAMERA
+            ultraweit -> ultraweitSelektor ?: CameraSelector.DEFAULT_BACK_CAMERA
+            else -> CameraSelector.DEFAULT_BACK_CAMERA
+        }
         if (!p.hasCamera(selektor)) {
             if (front) front = false
             return
@@ -341,8 +385,11 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         val preview = Preview.Builder().setResolutionSelector(aufloesung).build().also { it.surfaceProvider = vorschau.surfaceProvider }
         val capture = ImageCapture.Builder()
             .setResolutionSelector(aufloesung)
-            // „Schnellere Aufnahmen priorisieren“ ist bei iOS ab Werk an
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            // „Schnellere Aufnahmen priorisieren“ ist bei iOS ab Werk an; Zero Shutter Lag, wo das Gerät es kann
+            .setCaptureMode(
+                if (runCatching { p.getCameraInfo(selektor).isZslSupported }.getOrDefault(false)) ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
+                else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+            )
             .setFlashMode(blitzModus())
             .setTargetRotation(drehung)
             .build()
@@ -396,10 +443,36 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         belichtungMax = ev.exposureCompensationRange.upper
         belichtungSchritt = ev.exposureCompensationStep.toFloat()
         if (belichtung != 0 && ev.isExposureCompensationSupported) cam.cameraControl.setExposureCompensationIndex(belichtung)
-        zoom = 1f
-        cam.cameraControl.setZoomRatio(1f)
+        zoom = zielZoom.coerceIn(zoomMin, zoomMax)
+        cam.cameraControl.setZoomRatio(zoom)
+        zielZoom = 1f
         gesperrt = false
         if (video && blitz == Blitz.EIN) cam.cameraControl.enableTorch(true)
+    }
+
+    /**
+     * Sucht unter den Rückkameras eine mit deutlich weiterem Blickwinkel als die Hauptkamera (Sensorbreite durch
+     * Brennweite) – auf Geräten wie dem moto g84 ist das Ultraweitwinkel eine eigene Kamera (Michelle 0.1.0).
+     */
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun sucheUltraweit(p: ProcessCameraProvider) {
+        if (ultraweitGesucht) return
+        ultraweitGesucht = true
+        fun weite(info: androidx.camera.core.CameraInfo): Float? = runCatching {
+            val c = androidx.camera.camera2.interop.Camera2CameraInfo.from(info)
+            val brennweite = c.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()
+            val sensor = c.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+            if (brennweite == null || sensor == null || brennweite <= 0f) null else sensor.width / brennweite
+        }.getOrNull()
+        val haupt = runCatching { p.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull() ?: return
+        val hauptWeite = weite(haupt) ?: return
+        val kandidat = p.availableCameraInfos
+            .filter { it.lensFacing == CameraSelector.LENS_FACING_BACK && it != haupt }
+            .mapNotNull { info -> weite(info)?.let { info to it } }
+            .maxByOrNull { it.second } ?: return
+        if (kandidat.second < hauptWeite * 1.3f) return
+        ultraweitSelektor = kandidat.first.cameraSelector
+        ultraweitFaktor = ((hauptWeite / kandidat.second) * 10).roundToInt() / 10f
     }
 
     private fun gruppe(preview: Preview, capture: ImageCapture, video: VideoCapture<Recorder>?, analyse: ImageAnalysis?): UseCaseGroup =

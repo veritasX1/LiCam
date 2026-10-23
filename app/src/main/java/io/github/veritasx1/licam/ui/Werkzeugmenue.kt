@@ -12,6 +12,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
@@ -84,6 +89,14 @@ fun Werkzeugmenue(
             Modifier
                 .fillMaxSize()
                 .background(Color(0x33000000))
+                .pointerInput(gewaehlt) {
+                    // Bei offenen Stilen wechselt Wischen über den Sucher den Stil (iOS, Recherche 1.6)
+                    if (gewaehlt != Werkzeug.STILE) return@pointerInput
+                    var summe = 0f
+                    detectHorizontalDragGestures(onDragStart = { summe = 0f }, onDragEnd = {
+                        if (summe < -50.dp.toPx()) kamera.stilSchritt(1) else if (summe > 50.dp.toPx()) kamera.stilSchritt(-1)
+                    }) { c, d -> summe += d; c.consume() }
+                }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { schliessen() },
         )
     }
@@ -292,41 +305,97 @@ private fun RundKnopf(symbol: Symbol, beschreibung: String, onClick: () -> Unit)
     ) { SymbolBild(symbol, groesse = 16.dp) }
 }
 
-/** Stile (K11): Looks zum Antippen, darunter „Ton“ und „Wärme“ wie das iOS-Pad als zwei Regler. */
+/** Nächster bzw. vorheriger Stil (Wischen über den Sucher oder die Pfeile); Pad und Palette beginnen neu. */
+private fun Kamera.stilSchritt(schritt: Int) {
+    val alle = io.github.veritasx1.licam.data.Stil.entries
+    stil = alle[(stil.ordinal + schritt + alle.size) % alle.size]
+    stilTon = 0f
+    stilFarbe = 0f
+    stilPalette = 1f
+}
+
+/**
+ * Stile wie iOS (Recherche 2.1, Michelle 0.3.0): Stil wechseln durch Wischen über den Sucher, der Name steht oben im
+ * Feld; „Ton“ (senkrecht) und „Farbe“ (waagrecht) zugleich über ein quadratisches Pad, darunter der Regler „Palette“
+ * (wie stark der Stil wirkt).
+ */
 @Composable
 private fun Stile(kamera: Kamera) {
-    Column {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText("‹", Modifier.clickable { kamera.stilSchritt(-1) }.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = TextStyle(color = Color.White, fontSize = 22.sp))
+            BasicText(stringResource(kamera.stil.titel).uppercase(), Modifier.width(150.dp),
+                style = TextStyle(color = ModusGelb, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+            BasicText("›", Modifier.clickable { kamera.stilSchritt(1) }.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = TextStyle(color = Color.White, fontSize = 22.sp))
+        }
+        // Punkte: welcher Stil von wie vielen
+        Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             io.github.veritasx1.licam.data.Stil.entries.forEach { s ->
-                val gewaehlt = s == kamera.stil
-                BasicText(
-                    stringResource(s.titel),
-                    Modifier
-                        .background(if (gewaehlt) Color(0xE6FFFFFF) else Color(0x26FFFFFF), RoundedCornerShape(50))
-                        .clickable { kamera.stil = s; kamera.stilTon = 0f; kamera.stilWaerme = 0f }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    style = TextStyle(color = if (gewaehlt) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                )
+                Box(Modifier.size(5.dp).background(if (s == kamera.stil) Color.White else Color(0x59FFFFFF), CircleShape))
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Regler(stringResource(R.string.style_tone), kamera.stilTon) { kamera.stilTon = it }
-        if (!kamera.stil.mono) Regler(stringResource(R.string.style_warmth), kamera.stilWaerme) { kamera.stilWaerme = it }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(stringResource(R.string.style_tone), Modifier.padding(end = 10.dp),
+                style = TextStyle(color = Color(0xB3FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold))
+            Pad(kamera)
+            Spacer(Modifier.width(10.dp))
+            // Platzhalter für Symmetrie zur Beschriftung links
+            BasicText(stringResource(R.string.style_tone), Modifier.alpha(0f),
+                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold))
+        }
+        BasicText(stringResource(R.string.style_color), Modifier.padding(top = 4.dp),
+            style = TextStyle(color = Color(0xB3FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold))
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+            BasicText(stringResource(R.string.style_palette), Modifier.width(64.dp),
+                style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+            li.ui.LiRegler(wert = kamera.stilPalette, onAendern = { kamera.stilPalette = it }, modifier = Modifier.weight(1f), dunkel = true)
+        }
     }
 }
 
+/** Quadratisches Feld: senkrecht Ton (oben mehr Kontrast), waagrecht Farbe (rechts kräftiger); Doppeltipp = Mitte. */
 @Composable
-private fun Regler(name: String, wert: Float, aendern: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-        BasicText(name, Modifier.width(64.dp), style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
-        li.ui.LiRegler(
-            wert = (wert + 1f) / 2f,
-            onAendern = { aendern(it * 2f - 1f) },
-            modifier = Modifier.weight(1f),
-            dunkel = true,
-        )
+private fun Pad(kamera: Kamera) {
+    val seite = 132.dp
+    Box(
+        Modifier
+            .size(seite)
+            .glas(RoundedCornerShape(18.dp))
+            .pointerInput(Unit) {
+                fun setzen(p: androidx.compose.ui.geometry.Offset) {
+                    kamera.stilFarbe = (p.x / size.width * 2f - 1f).coerceIn(-1f, 1f)
+                    kamera.stilTon = (1f - p.y / size.height * 2f).coerceIn(-1f, 1f)
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    setzen(down.position)
+                    down.consume()
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        val c = e.changes.firstOrNull() ?: break
+                        if (!c.pressed) break
+                        setzen(c.position)
+                        c.consume()
+                    }
+                }
+            }
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { kamera.stilTon = 0f; kamera.stilFarbe = 0f }) },
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            // Raster aus Punkten wie das iOS-Pad
+            for (i in 1..5) for (j in 1..5) {
+                drawCircle(Color(0x40FFFFFF), 1.2.dp.toPx(), androidx.compose.ui.geometry.Offset(size.width * i / 6, size.height * j / 6))
+            }
+            val x = (kamera.stilFarbe + 1f) / 2f * size.width
+            val y = (1f - (kamera.stilTon + 1f) / 2f) * size.height
+            drawCircle(Color.White, 9.dp.toPx(), androidx.compose.ui.geometry.Offset(x, y))
+            drawCircle(Color(0x66000000), 9.dp.toPx(), androidx.compose.ui.geometry.Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        }
     }
 }
+

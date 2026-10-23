@@ -28,33 +28,40 @@ enum class Stil(val titel: Int, val saettigung: Float, val kontrast: Float, val 
     NOIR(R.string.style_noir, 0f, 1.5f, 0f, mono = true),
     ;
 
-    /** Farbmatrix für Vorschau und Foto; [ton] und [waerme] je −1 … 1 (Mitte = Stil unverändert). */
-    fun matrix(ton: Float, waerme: Float): ColorMatrix {
+    /**
+     * Farbmatrix für Vorschau und Foto. Wie das iOS-Pad (Stile 2): [ton] senkrecht und [farbe] waagrecht je −1 … 1,
+     * Mitte = Stil unverändert; [palette] 0 … 1 = wie stark der Stil wirkt (0 = Standard).
+     */
+    fun matrix(ton: Float, farbe: Float, palette: Float = 1f): ColorMatrix {
         val m = ColorMatrix()
-        m.setSaturation(saettigung)
+        m.setSaturation((saettigung * (1f + 0.6f * farbe)).coerceAtLeast(0f))
         val k = kontrast * (1f + 0.4f * ton)
         val versatz = 128f * (1f - k)
         m.postConcat(ColorMatrix(floatArrayOf(k, 0f, 0f, 0f, versatz, 0f, k, 0f, 0f, versatz, 0f, 0f, k, 0f, versatz, 0f, 0f, 0f, 1f, 0f)))
-        val w = (this.waerme + 0.4f * waerme) * 40f
+        val w = this.waerme * 40f
         val t = tonung * 255f
         m.postConcat(ColorMatrix(floatArrayOf(1f, 0f, 0f, 0f, w + t, 0f, 1f, 0f, 0f, t * 0.6f, 0f, 0f, 1f, 0f, -w, 0f, 0f, 0f, 1f, 0f)))
-        return m
+        if (palette >= 1f) return m
+        // Palette: zwischen unverändertem Bild und vollem Stil mischen
+        val a = m.array
+        val ident = ColorMatrix().array
+        return ColorMatrix(FloatArray(20) { ident[it] + (a[it] - ident[it]) * palette.coerceIn(0f, 1f) })
     }
 
-    fun neutral(ton: Float, waerme: Float) = this == STANDARD && ton == 0f && waerme == 0f
+    fun neutral(ton: Float, farbe: Float, palette: Float = 1f) = palette <= 0f || (this == STANDARD && ton == 0f && farbe == 0f)
 
     companion object {
         /**
          * Wendet den Stil auf ein gespeichertes JPEG an (an Ort und Stelle); die EXIF-Angaben (Drehung, Zeit, Ort)
          * bleiben. Läuft im Hintergrund; bei Fehlern bleibt das ungestaltete Foto stehen.
          */
-        fun anwenden(context: Context, uri: Uri, stil: Stil, ton: Float, waerme: Float): Boolean = runCatching {
+        fun anwenden(context: Context, uri: Uri, stil: Stil, ton: Float, farbe: Float, palette: Float): Boolean = runCatching {
             val resolver = context.contentResolver
             val exif = resolver.openInputStream(uri)?.use { ExifInterface(it) } ?: return false
             val merken = EXIF_FELDER.mapNotNull { f -> exif.getAttribute(f)?.let { f to it } }
             val quelle = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return false
             val ziel = Bitmap.createBitmap(quelle.width, quelle.height, Bitmap.Config.ARGB_8888)
-            Canvas(ziel).drawBitmap(quelle, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(stil.matrix(ton, waerme)) })
+            Canvas(ziel).drawBitmap(quelle, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(stil.matrix(ton, farbe, palette)) })
             quelle.recycle()
             resolver.openOutputStream(uri, "wt")?.use { ziel.compress(Bitmap.CompressFormat.JPEG, 95, it) } ?: return false
             ziel.recycle()

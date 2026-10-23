@@ -250,10 +250,10 @@ fun KameraSchirm(
                 },
         ) {
             // Stil live im Sucher (K11): Farbmatrix als RenderEffect auf der TextureView-Vorschau
-            val stilEffekt = remember(kamera.stil, kamera.stilTon, kamera.stilWaerme) {
-                if (kamera.stil.neutral(kamera.stilTon, kamera.stilWaerme)) null
+            val stilEffekt = remember(kamera.stil, kamera.stilTon, kamera.stilFarbe, kamera.stilPalette) {
+                if (kamera.stil.neutral(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)) null
                 else android.graphics.RenderEffect.createColorFilterEffect(
-                    android.graphics.ColorMatrixColorFilter(kamera.stil.matrix(kamera.stilTon, kamera.stilWaerme)),
+                    android.graphics.ColorMatrixColorFilter(kamera.stil.matrix(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)),
                 ).asComposeRenderEffect()
             }
             AndroidView({ kamera.vorschau }, Modifier.fillMaxSize().graphicsLayer { renderEffect = stilEffekt })

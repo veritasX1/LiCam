@@ -118,7 +118,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Fotografischer Stil (K11): gilt bis zur Änderung oder bis die App geschlossen wird (H-Stile). */
     var stil by mutableStateOf(io.github.veritasx1.licam.data.Stil.STANDARD)
     var stilTon by mutableFloatStateOf(0f)
-    var stilWaerme by mutableFloatStateOf(0f)
+    var stilFarbe by mutableFloatStateOf(0f)
+    var stilPalette by mutableFloatStateOf(1f)
     private var ultraweitGesucht = false
     /** Zoom, mit dem die nächste Bindung beginnt (Wechsel zwischen Ultraweitwinkel und Hauptkamera). */
     private var zielZoom = 1f
@@ -514,9 +515,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     private fun gestalten(uri: Uri?) {
         val s = stil
         val t = stilTon
-        val w = stilWaerme
-        if (uri == null || s.neutral(t, w)) return
-        io.github.veritasx1.licam.data.Stil.anwenden(context, uri, s, t, w)
+        val w = stilFarbe
+        val pal = stilPalette
+        if (uri == null || s.neutral(t, w, pal)) return
+        io.github.veritasx1.licam.data.Stil.anwenden(context, uri, s, t, w, pal)
     }
 
     /** Auslöserton (abschaltbar, außer wo das Land ihn verlangt) und das kurze Abdunkeln. */

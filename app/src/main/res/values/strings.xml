@@ -12,7 +12,8 @@
     <string name="tool_edit">Bearbeiten</string>
     <string name="tool_styles">Stile</string>
     <string name="style_tone">Ton</string>
-    <string name="style_warmth">Wärme</string>
+    <string name="style_color">Farbe</string>
+    <string name="style_palette">Palette</string>
     <string name="style_standard">Standard</string>
     <string name="style_vivid">Lebendig</string>
     <string name="style_rich">Kontrastreich</string>

@@ -88,7 +88,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import li.material.liGlasQuelle
 import io.github.veritasx1.licam.R
 import io.github.veritasx1.licam.camera.Kamera
 import io.github.veritasx1.licam.data.Blitz
@@ -134,7 +133,8 @@ fun KameraSchirm(
     ausloeser: AusloeserSignal,
 ) {
     // Liquid Glass bricht das Livebild (Olaf 23.10.): eine Quelle für alle Glasflächen dieses Bildschirms
-    val liveGlas = li.material.rememberLiGlasQuelle()
+    val liveGlas = remember { LiveGlas() }
+    LiveGlasQuelle(liveGlas, kamera.vorschau)
     androidx.compose.runtime.CompositionLocalProvider(LocalLiveGlas provides liveGlas) {
         KameraInhalt(kamera, einstellungen, zuEinstellungen, zurAnsicht, ausloeser)
     }
@@ -280,14 +280,7 @@ private fun KameraInhalt(
                     android.graphics.ColorMatrixColorFilter(kamera.stil.matrix(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)),
                 ).asComposeRenderEffect()
             }
-            // Quelle der Glasflächen: der Sucher samt Stil (LiMaterial liGlasQuelle)
-            val glasQuelle = LocalLiveGlas.current
-            AndroidView(
-                { kamera.vorschau },
-                Modifier.fillMaxSize()
-                    .then(if (glasQuelle != null) Modifier.liGlasQuelle(glasQuelle) else Modifier)
-                    .graphicsLayer { renderEffect = stilEffekt },
-            )
+            AndroidView({ kamera.vorschau }, Modifier.fillMaxSize().graphicsLayer { renderEffect = stilEffekt })
             if (einstellungen.raster) Raster()
             if (einstellungen.wasserwaage) Wasserwaage()
             z.fokus?.let { Fokusrahmen(it, z.fokusZeit, kamera, onAus = { if (!kamera.gesperrt) z.fokus = null }) }

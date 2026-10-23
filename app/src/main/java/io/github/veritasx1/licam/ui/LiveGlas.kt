@@ -39,15 +39,23 @@ class LiveGlas {
     private val lage = IntArray(2)
     private var shader: Any? = null
     private val umbau = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> anwenden() }
+    // Bildwechsel (Foto 4:3 ↔ Video 16:9) setzt die Transformation der TextureView neu, sobald der Strom läuft
+    private val strom = androidx.lifecycle.Observer<PreviewView.StreamState> {
+        if (it == PreviewView.StreamState.STREAMING) vorschau?.post { anwenden() }
+    }
+    private val tvMatrix = android.graphics.Matrix()
+    private val bildRect = RectF()
 
     fun verbinden(v: PreviewView) {
         vorschau = v
         v.addOnLayoutChangeListener(umbau)
+        v.previewStreamState.observeForever(strom)
         anwenden()
     }
 
     fun trennen(v: PreviewView) {
         v.removeOnLayoutChangeListener(umbau)
+        v.previewStreamState.removeObserver(strom)
         v.setRenderEffect(null)
         if (vorschau === v) vorschau = null
     }
@@ -77,6 +85,23 @@ class LiveGlas {
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun effekt(v: PreviewView) {
         v.getLocationInWindow(lage)
+        // Wo liegt das Livebild in der Vorschau? Glas über dem schwarzen Rand bricht nichts (Olaf 23.10.: „auch da
+        // stehen die kapseln auf schwarzem grund“); liegt keine Fläche über dem Bild, bleibt der Effekt ganz aus –
+        // er kostet sonst in jedem Kamerabild eine eigene Ebene (Michelle 0.8.9: 88–94 % zu späte Bilder)
+        val tv = (0 until v.childCount).map { v.getChildAt(it) }.firstOrNull { it is android.view.TextureView }
+            as? android.view.TextureView
+        if (tv == null || tv.width <= 0) {
+            v.setRenderEffect(null)
+            return
+        }
+        tv.getTransform(tvMatrix)
+        bildRect.set(0f, 0f, tv.width.toFloat(), tv.height.toFloat())
+        tvMatrix.mapRect(bildRect)
+        bildRect.offset(tv.left.toFloat(), tv.top.toFloat())
+        if (!bildRect.intersect(0f, 0f, v.width.toFloat(), v.height.toFloat())) {
+            v.setRenderEffect(null)
+            return
+        }
         // Shader-Fehler (anderer GPU-Treiber) dürfen die Kamera nicht beenden: dann bleibt die Vorschau ungebrochen
         val s = (shader as? RuntimeShader) ?: runCatching { RuntimeShader(LINSE) }
             .onFailure { android.util.Log.w("LiCam", "Glas-Shader", it) }.getOrNull()?.also { shader = it } ?: return
@@ -85,6 +110,7 @@ class LiveGlas {
         var n = 0
         for ((r, ecke) in flaechen.values) {
             if (n >= MAX) break
+            if (!RectF.intersects(bildRect, RectF(r.left - lage[0], r.top - lage[1], r.right - lage[0], r.bottom - lage[1]))) continue
             rects[n * 4] = r.left - lage[0]
             rects[n * 4 + 1] = r.top - lage[1]
             rects[n * 4 + 2] = r.right - lage[0]
@@ -93,12 +119,16 @@ class LiveGlas {
             n++
         }
         val dichte = v.resources.displayMetrics.density
+        if (n == 0) {
+            v.setRenderEffect(null)
+            return
+        }
         s.setFloatUniform("rects", rects)
         s.setFloatUniform("radien", radien)
         s.setFloatUniform("anzahl", n.toFloat())
         s.setFloatUniform("band", BAND_DP * dichte)
         s.setFloatUniform("staerke", STAERKE_DP * dichte)
-        v.setRenderEffect(if (n == 0) null else RenderEffect.createRuntimeShaderEffect(s, "inhalt"))
+        v.setRenderEffect(RenderEffect.createRuntimeShaderEffect(s, "inhalt"))
     }
 
     companion object {

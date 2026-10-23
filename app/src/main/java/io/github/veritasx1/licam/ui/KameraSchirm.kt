@@ -20,6 +20,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -158,6 +159,12 @@ fun KameraSchirm(
     }
 
     val aufnahmeLaeuft = kamera.nimmtAuf
+    // Langdruck auf die Leiste oder einen ihrer Knöpfe: Menü gleich im Bearbeiten (iOS 27, Michelle 0.2.1)
+    val bearbeitenOeffnen = {
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        z.bearbeiten = true
+        z.menue = true
+    }
     // Zurück schließt zuerst das Menü, nicht die App (Michelle 0.1.0, K3)
     androidx.activity.compose.BackHandler(enabled = z.menue) { z.menue = false }
     BoxWithConstraints(
@@ -298,19 +305,22 @@ fun KameraSchirm(
                                 when (kamera.blitz) { Blitz.AUTO -> Symbol.BLITZ_AUTO; Blitz.EIN -> Symbol.BLITZ; Blitz.AUS -> Symbol.BLITZ_AUS },
                                 stringResource(R.string.tool_flash),
                                 farbe = if (kamera.blitz != Blitz.AUS) KameraGelb else Color.White, // iPhone: Auto und Ein gelb (Michelle 0.1.1)
+                                onLang = bearbeitenOeffnen,
                             ) { kamera.naechsterBlitz() }
                             Werkzeug.TIMER -> if (kamera.modus == Modus.FOTO) Knopf(
                                 Symbol.TIMER, stringResource(R.string.tool_timer), farbe = if (z.timer > 0) KameraGelb else Color.White,
+                                onLang = bearbeitenOeffnen,
                             ) { z.timer = when (z.timer) { 0 -> 3; 3 -> 10; else -> 0 } }
-                            Werkzeug.FORMAT -> if (kamera.modus == Modus.FOTO) Knopf(Symbol.FORMAT, stringResource(R.string.tool_ratio)) {
+                            Werkzeug.FORMAT -> if (kamera.modus == Modus.FOTO) Knopf(Symbol.FORMAT, stringResource(R.string.tool_ratio), onLang = bearbeitenOeffnen) {
                                 kamera.setzeFormat(Format.entries[(kamera.format.ordinal + 1) % Format.entries.size])
                             }
                             Werkzeug.BELICHTUNG -> Knopf(
                                 Symbol.SONNE, stringResource(R.string.tool_exposure), farbe = if (kamera.belichtung != 0) KameraGelb else Color.White,
+                                onLang = bearbeitenOeffnen,
                             ) { z.menue = true }
                         }
                     }
-                    Knopf(Symbol.MEHR, stringResource(R.string.menu)) { z.bearbeiten = false; z.menue = !z.menue }
+                    Knopf(Symbol.MEHR, stringResource(R.string.menu), onLang = bearbeitenOeffnen) { z.bearbeiten = false; z.menue = !z.menue }
                 }
             }
             if (kamera.gesperrt) {
@@ -397,6 +407,7 @@ class AusloeserSignal {
     var loslassen: () -> Unit = {}
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Knopf(
     symbol: Symbol,
@@ -404,12 +415,18 @@ private fun Knopf(
     modifier: Modifier = Modifier.size(36.dp),
     groesse: androidx.compose.ui.unit.Dp = 20.dp,
     farbe: Color = Color.White,
+    onLang: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Box(
         modifier
             .semantics { contentDescription = beschreibung }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() },
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onLongClick = onLang,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) { SymbolBild(symbol, groesse = groesse, farbe = farbe) }
 }

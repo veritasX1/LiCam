@@ -725,7 +725,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             return
         }
         val video = modus.video
-        val verhaeltnis = if (video || format == Format.SECHZEHN_NEUN) AspectRatio.RATIO_16_9 else AspectRatio.RATIO_4_3
+        // QuickTake schaltet wie am iPhone auf 16:9 – ein 4:3-Sucher (1600 × 1200) drückte das Video auf 1280 × 720 (Michelle 0.8.3)
+        val verhaeltnis = if (video || mitVideo || format == Format.SECHZEHN_NEUN) AspectRatio.RATIO_16_9 else AspectRatio.RATIO_4_3
         val aufloesung = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
             .build()

@@ -318,7 +318,8 @@ fun KameraSchirm(
                             .align(Alignment.CenterStart)
                             .glas(RoundedCornerShape(50))
                             .clickable {
-                                einstellungen.videoQualitaet = VideoQualitaet.entries[(einstellungen.videoQualitaet.ordinal + 1) % VideoQualitaet.entries.size]
+                                // wie am iPhone nur HD (1080p) ↔ 4K; 720p gibt es in den Einstellungen (Michelle 0.7.0)
+                                einstellungen.videoQualitaet = if (einstellungen.videoQualitaet == VideoQualitaet.UHD) VideoQualitaet.FHD else VideoQualitaet.UHD
                                 kamera.neuBinden()
                             }
                             .padding(horizontal = 12.dp, vertical = 7.dp),

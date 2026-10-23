@@ -55,6 +55,67 @@ object KlickSynthese {
         return ShortArray(y.size) { k -> (y[k] * Short.MAX_VALUE).roundToInt().coerceIn(-32768, 32767).toShort() }
     }
 
+    /**
+     * Nachbau der Vorlage, die Olaf gewählt hat (23.10.: „liegt in ~/Downloads, bau ihn nach“ – Pixabay
+     * kave_msri-camera-shutter, nur zum Vergleichen gehört, nicht eingebaut). Ablauf nach Michelles Messung und eigenem
+     * Abgleich je 10 ms: Vorklick, ansteigendes Rauschen, Schlag mit Nachprellen, Hauptschlag, Pause, zweiter Klick,
+     * zwei Ticks, Schnurren wie ein kleiner Motor (≈ 0,42 s). Jeder Schlag ist ein eigener gefilterter Rauschimpuls auf
+     * seiner Spitze; dieselbe Rechnung wie ~/Team/Claude/licam/vorlage_nachbau.py (Hörprobe licam-klick-vorlage.wav).
+     */
+    fun vorlage(): ShortArray {
+        // (Beginn ms, Spitze, Mitte Hz, Güte, Abklingen ms, Dauer ms)
+        val schlaege = listOf(
+            doubleArrayOf(0.0, .37, 2900.0, 1.2, 1.2, 6.0),     // Vorklick
+            doubleArrayOf(52.0, .74, 4900.0, 1.5, 1.4, 8.0),    // Schlag
+            doubleArrayOf(55.0, .37, 4900.0, 1.5, 0.8, 3.0),    // Nachprellen bis ≈ 68 ms
+            doubleArrayOf(59.0, .30, 4900.0, 1.5, 0.8, 3.0),
+            doubleArrayOf(62.0, .38, 4900.0, 1.5, 0.8, 4.0),
+            doubleArrayOf(66.0, .30, 4900.0, 1.5, 0.8, 3.0),
+            doubleArrayOf(72.0, 1.0, 3900.0, 1.3, 2.0, 10.0),   // Hauptschlag
+            doubleArrayOf(76.0, .50, 3900.0, 1.3, 6.5, 40.0),   // Abklingen bis ≈ 0,04 bei 110 ms
+            doubleArrayOf(146.0, .66, 2600.0, 1.1, 6.0, 30.0),  // zweiter Klick
+            doubleArrayOf(172.0, .07, 4300.0, 1.5, 1.2, 4.0),   // zwei Ticks
+            doubleArrayOf(188.0, .07, 4300.0, 1.5, 1.2, 4.0),
+        )
+        // (von ms, bis ms, Lautstärke am Anfang, am Ende, Mitte Hz, Güte, Flattern Hz)
+        val baender = listOf(
+            doubleArrayOf(4.0, 50.0, .02, .13, 4200.0, .9, 0.0),     // Anlauf
+            doubleArrayOf(112.0, 144.0, .04, .06, 4200.0, .9, 0.0),  // Rest zwischen den Klicks
+            doubleArrayOf(165.0, 380.0, .13, .36, 5300.0, .9, 34.0), // Schnurren
+            doubleArrayOf(380.0, 400.0, .16, .13, 5300.0, .9, 34.0), // Auslaufen
+            doubleArrayOf(400.0, 416.0, .12, .0, 5300.0, .9, 34.0),
+        )
+        val n = (RATE * 0.43).toInt()
+        val out = DoubleArray(n)
+        val z = Zufall(4242L)
+        for (sch in schlaege) {
+            val (t, amp, f, q, tau, dauer) = sch.toList().let { Sechs(it[0], it[1], it[2], it[3], it[4], it[5]) }
+            val m = (dauer * RATE / 1000).toInt()
+            val roh = DoubleArray(m) { i -> z.naechste() * exp(-i * 1000.0 / RATE / tau) }
+            val y = biquad(roh, bandpass = true, f = f, q = q)
+            val s = y.maxOf { abs(it) }.takeIf { it > 0 } ?: 1.0
+            val a = (t * RATE / 1000).toInt()
+            for (i in y.indices) if (a + i < n) out[a + i] += amp * y[i] / s
+        }
+        for (b in baender) {
+            val a = (b[0] * RATE / 1000).toInt()
+            val e = (b[1] * RATE / 1000).toInt()
+            val roh = DoubleArray(e - a) { z.naechste() }
+            val y = biquad(roh, bandpass = true, f = b[4], q = b[5])
+            val s = y.maxOf { abs(it) }.takeIf { it > 0 } ?: 1.0
+            for (i in y.indices) {
+                val anteil = i.toDouble() / maxOf(1, e - a - 1)
+                var laut = b[2] + (b[3] - b[2]) * anteil
+                if (b[6] > 0) laut *= 0.8 + 0.2 * abs(sin(PI * b[6] * i / RATE))
+                if (a + i < n) out[a + i] += laut * y[i] / s
+            }
+        }
+        val s = out.maxOf { abs(it) }.takeIf { it > 0 } ?: 1.0
+        return ShortArray(n) { i -> (out[i] / s * 0.89 * 32767).toInt().toShort() }
+    }
+
+    private data class Sechs(val t: Double, val amp: Double, val f: Double, val q: Double, val tau: Double, val dauer: Double)
+
     /** Zufallsfolge wie die Seite: seed = (seed · 1664525 + 1013904223) mod 2³², Wert seed / 2³² · 2 − 1. */
     private class Zufall(var seed: Long) {
         fun naechste(): Double {

@@ -9,12 +9,11 @@ import android.media.MediaActionSound
 
 /**
  * Eigener Auslöserklick (Olaf 23.10., bda9d7f7: „ja, eigenen klick nachbauen“): kein aufgenommener Apple-Ton, sondern
- * hier aus Rauschen erzeugt – Nr. [nummer] der Auswahlseite (KlickSynthese). Im Lautlos-/Vibrationsmodus still, außer
+ * hier aus Rauschen erzeugt – Nachbau der von Olaf gewählten Vorlage (KlickSynthese.vorlage). Im Lautlos-/Vibrationsmodus still, außer
  * wo das Land den Ton vorschreibt.
  */
 class Ausloeserklick(private val context: Context) {
-    /** Olafs Wahl auf der Auswahlseite (23.10.: „nehmen wir erstmal 19“), vorläufig. */
-    private val nummer = 19
+    // Olaf 23.10.: zuerst Nr. 19 der Auswahlseite, dann „liegt in ~/Downloads, bau ihn nach“ → Nachbau der Vorlage
     private val rate = KlickSynthese.RATE
     private val spur: AudioTrack by lazy { erzeugen() }
 
@@ -32,7 +31,7 @@ class Ausloeserklick(private val context: Context) {
     fun freigeben() = runCatching { spur.release() }
 
     private fun erzeugen(): AudioTrack {
-        val pcm = KlickSynthese.pcm(nummer)
+        val pcm = KlickSynthese.vorlage()
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()

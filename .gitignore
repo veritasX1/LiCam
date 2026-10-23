@@ -5,3 +5,5 @@ local.properties
 keystore.properties
 *.jks
 .idea/
+# Platzhalter-Auslöserton (sfxengine, Lizenz erlaubt keine Weitergabe als Einzeldatei): nur lokal, nur Debug
+app/src/debug/res/raw/ausloeser_platzhalter.wav

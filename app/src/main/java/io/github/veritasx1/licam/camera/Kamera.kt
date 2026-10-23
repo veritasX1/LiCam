@@ -932,11 +932,22 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         io.github.veritasx1.licam.data.Stil.anwenden(context, uri, s, t, w, pal)
     }
 
+    private var vorabGeklickt = 0L
+
+    /** Klick sofort beim Drücken des Auslösers (Olaf 23.10.), die Rückmeldung der Aufnahme schweigt dann. */
+    fun klickBeimDruecken() {
+        if (einstellungen.ausloeserton || MediaActionSound.mustPlayShutterSound()) {
+            klick.spielen()
+            vorabGeklickt = android.os.SystemClock.uptimeMillis()
+        }
+    }
+
     /** Auslöserton (abschaltbar, außer wo das Land ihn verlangt) und das kurze Abdunkeln. */
     private fun rueckmeldung(ton: Boolean = true) {
         ausloeseZaehler++
         // eigener Klick statt des Systemtons (bda9d7f7)
-        if (ton && (einstellungen.ausloeserton || MediaActionSound.mustPlayShutterSound())) klick.spielen()
+        val schonGeklickt = android.os.SystemClock.uptimeMillis() - vorabGeklickt < 700
+        if (ton && !schonGeklickt && (einstellungen.ausloeserton || MediaActionSound.mustPlayShutterSound())) klick.spielen()
     }
 
     /** Ort nur auf ausdrücklichen Wunsch und nur der zuletzt bekannte – LiCam fragt keinen Dienst. */

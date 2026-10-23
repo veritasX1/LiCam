@@ -609,6 +609,8 @@ private fun Ausloeser(kamera: Kamera, z: Zustand, modifier: Modifier, ausloesen:
             .pointerInput(kamera.modus, laeuft, z.quickTake) {
                 awaitEachGesture {
                     val start = awaitFirstDown()
+                    // Ton sofort beim Aufsetzen (Fotomodus ohne Timer), nicht erst bei der Aufnahme
+                    if (kamera.modus == Modus.FOTO && !laeuft && z.timer == 0 && z.countdown == 0) kamera.klickBeimDruecken()
                     val lang = 400L
                     var gehalten = false
                     var bewegt = 0f

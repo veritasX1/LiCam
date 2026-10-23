@@ -750,7 +750,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             .setFlashMode(blitzModus())
             .setTargetRotation(drehung)
             .build()
-        val qualitaet = when (einstellungen.videoQualitaet) {
+        // QuickTake nimmt immer 1080p wie am iPhone, unabhängig von der Videoeinstellung (Michelle 0.8.4: dort stand 720p)
+        val qualitaet = if (mitVideo) Quality.FHD else when (einstellungen.videoQualitaet) {
             VideoQualitaet.HD -> Quality.HD
             VideoQualitaet.FHD -> Quality.FHD
             VideoQualitaet.UHD -> Quality.UHD

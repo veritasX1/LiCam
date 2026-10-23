@@ -755,6 +755,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             VideoQualitaet.UHD -> Quality.UHD
         }
         val recorder = Recorder.Builder()
+            // Videos immer 16:9: ein 4:3-Videoprofil in 1080p hat das g84 nicht, dann fiel es auf 960 × 720 zurück
+            .setAspectRatio(AspectRatio.RATIO_16_9)
             .setQualitySelector(QualitySelector.from(qualitaet, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
             .build()
         val videoCapture = VideoCapture.Builder(recorder).setTargetRotation(drehung).apply {
@@ -815,7 +817,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             // Fotomodus ohne Videoaufnahme: mit ihr begrenzt der Kameratreiber das JPEG auf Videogröße (Michelle 0.6.1:
             // 3264 × 2448 statt 4080 × 3072). QuickTake schaltet sie erst beim Gedrückthalten zu (mitVideo)
             // QuickTake: nur Sucher und Video, sonst gibt der Treiber dem Video nur 960 × 720 (Michelle 0.8.0)
-            else if (mitVideo) p.bindToLifecycle(owner, selektor, gruppe(preview, null, videoCapture, null))
+            else if (mitVideo) p.bindToLifecycle(owner, selektor, gruppe(preview, null, videoCapture, null, ausschnitt = false))
             else p.bindToLifecycle(owner, selektor, gruppe(preview, capture, if (video) videoCapture else null, analyse))
         } catch (e: IllegalArgumentException) {
             // Das Gerät schafft nicht alle Ströme zugleich: ohne QR-Analyse
@@ -834,7 +836,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         this.video = if (video || mitVideo) videoCapture else null
         this.analyse = analyse
         hatBlitz = cam.cameraInfo.hasFlashUnit()
-        Log.i(TAG, "Gebunden: $modus, Foto ${foto?.resolutionInfo?.resolution}, Sucher ${preview.resolutionInfo?.resolution}, Analyse ${analyse?.resolutionInfo?.resolution}")
+        Log.i(TAG, "Gebunden: $modus${if (mitVideo) " + QuickTake" else ""}, Foto ${foto?.resolutionInfo?.resolution}, " +
+            "Video ${this.video?.resolutionInfo?.resolution}, Sucher ${preview.resolutionInfo?.resolution}, Analyse ${analyse?.resolutionInfo?.resolution}")
         cam.cameraInfo.zoomState.value?.let {
             zoomMin = it.minZoomRatio
             zoomMax = it.maxZoomRatio
@@ -885,10 +888,13 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         ultraweitFaktor = ((hauptWeite / kandidat.second) * 10).roundToInt() / 10f
     }
 
-    private fun gruppe(preview: Preview, capture: ImageCapture?, video: VideoCapture<Recorder>?, analyse: ImageAnalysis?): UseCaseGroup =
+    /** [ausschnitt]: Sucherrahmen auf alle Ströme anwenden; QuickTake nicht, sonst schneidet er das Video auf 4:3. */
+    private fun gruppe(
+        preview: Preview, capture: ImageCapture?, video: VideoCapture<Recorder>?, analyse: ImageAnalysis?, ausschnitt: Boolean = true,
+    ): UseCaseGroup =
         UseCaseGroup.Builder().apply {
             // Was im Sucherrahmen zu sehen ist, ist auch auf dem Bild (1:1 schneidet aus 4:3)
-            vorschau.viewPort?.let { setViewPort(it) }
+            if (ausschnitt) vorschau.viewPort?.let { setViewPort(it) }
             addUseCase(preview)
             capture?.let { addUseCase(it) }
             video?.let { addUseCase(it) }

@@ -111,10 +111,10 @@ fun Werkzeugmenue(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     // iPhone SE 2 (Michelle 18:29): ein Glasfeld unten, ≈ 6 pt Rand, 8 pt unten, deckt Auslöser, Modi,
-                    // Miniatur und Wechsel ganz ab – nichts scheint durch
+                    // Miniatur und Wechsel ab; dunkles Glas, durch das das Livebild leicht scheint (Michelle 0.8.12)
                     .padding(start = 6.dp, end = 6.dp, bottom = 8.dp)
-                    .background(Color(0xF0202022), RoundedCornerShape(40.dp))
-                    .glas(RoundedCornerShape(40.dp), brechen = false)
+                    .background(Color(0xB3202022), RoundedCornerShape(40.dp))
+                    .glas(RoundedCornerShape(40.dp))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                     .pointerInput(Unit) {
                         var summe = 0f

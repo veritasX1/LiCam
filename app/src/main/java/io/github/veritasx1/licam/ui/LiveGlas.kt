@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -217,6 +218,9 @@ fun Modifier.glas(form: Shape, hell: Boolean = false, art: LiGlas = LiGlas.KLEIN
     val pfad = remember { Path() }
     val toenung = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     this
+        // Eigene Ebene: Lichtkante und Rand (AGSL) werden nur bei Änderung neu gerechnet. Ohne sie zeichnet HWUI mit
+        // jedem Kamerabild alle Glasflächen neu (Michelle 0.8.12: Menü offen 78 %, auch ohne Brechung)
+        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .clip(form)
         .onGloballyPositioned { val p = it.positionInWindow(); stand[0] = p.x; stand[1] = p.y }
         .drawWithContent {

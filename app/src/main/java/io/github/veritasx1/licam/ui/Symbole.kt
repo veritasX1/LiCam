@@ -21,7 +21,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Eigene Linienzeichnungen im Stil der SF Symbols (nichts von Apple übernommen), auf ein 24er-Raster gezeichnet. */
-enum class Symbol { BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN }
+enum class Symbol { STILE, BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN }
 
 @Composable
 fun SymbolBild(symbol: Symbol, modifier: Modifier = Modifier, groesse: Dp = 22.dp, farbe: Color = Color.White) {
@@ -47,6 +47,12 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
                 drawPath(pfad(17f to 23f, 20f to 15f, 23f to 23f), farbe, style = a)
                 drawLine(farbe, p(18.2f, 20f), p(21.8f, 20f), strokeWidth = 1.4f * e)
             }
+        }
+        Symbol.STILE -> {
+            // drei versetzte Rahmen wie ein Stapel Looks
+            drawRoundRect(farbe, p(3f, 7f), Size(12f * e, 12f * e), CornerRadius(3f * e), style = strich)
+            drawRoundRect(farbe, p(6f, 5f), Size(12f * e, 12f * e), CornerRadius(3f * e), style = strich)
+            drawRoundRect(farbe, p(9f, 3f), Size(12f * e, 12f * e), CornerRadius(3f * e), style = Fill)
         }
         Symbol.MEHR -> for (r in 0..1) for (c in 0..2) drawCircle(farbe, 1.6f * e, p(6f + 6f * c, 9f + 6f * r))
         Symbol.WECHSELN -> {

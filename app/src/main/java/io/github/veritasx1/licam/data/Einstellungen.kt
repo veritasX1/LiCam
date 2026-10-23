@@ -15,7 +15,7 @@ enum class Blitz { AUTO, EIN, AUS }
 enum class Format(val text: String, val hoch: Float) { QUADRAT("1:1", 1f), VIER_DREI("4:3", 4f / 3f), SECHZEHN_NEUN("16:9", 16f / 9f) }
 
 /** Werkzeuge des Menüs, die auch in der Leiste über dem Rahmen stehen können (iOS 27, K8). */
-enum class Werkzeug { BLITZ, TIMER, FORMAT, BELICHTUNG }
+enum class Werkzeug { BLITZ, TIMER, FORMAT, BELICHTUNG, STILE }
 
 /** Videoformate, die das Gerät kann, wählt die Kamera; hier nur die Wahl (Recherche 1.6 „Videoformat“). */
 enum class VideoQualitaet(val text: String) { HD("HD"), FHD("1080p"), UHD("4K") }

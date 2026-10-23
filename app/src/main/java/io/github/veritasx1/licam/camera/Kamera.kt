@@ -115,6 +115,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     var ultraweitFaktor by mutableStateOf<Float?>(null)
         private set
     private var ultraweitSelektor: CameraSelector? = null
+    /** Fotografischer Stil (K11): gilt bis zur Änderung oder bis die App geschlossen wird (H-Stile). */
+    var stil by mutableStateOf(io.github.veritasx1.licam.data.Stil.STANDARD)
+    var stilTon by mutableFloatStateOf(0f)
+    var stilWaerme by mutableFloatStateOf(0f)
     private var ultraweitGesucht = false
     /** Zoom, mit dem die nächste Bindung beginnt (Wechsel zwischen Ultraweitwinkel und Hauptkamera). */
     private var zielZoom = 1f
@@ -271,6 +275,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
         capture.takePicture(ausgabe(), arbeiter, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                gestalten(output.savedUri)
                 ladeLetzte()
                 haupt.execute { fertig(output.savedUri) }
             }
@@ -298,6 +303,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         rueckmeldung(ton = serienZahl % 3 == 0)
         capture.takePicture(ausgabe(), arbeiter, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                gestalten(output.savedUri)
                 haupt.execute {
                     serienZahl++
                     if (serieLaeuft && serienZahl < SERIE_MAX) einzelnesSerienbild() else serieStopp()
@@ -502,6 +508,15 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             Ablage.fotoWerte(),
         ).setMetadata(metadaten).build()
+    }
+
+    /** Stil aufs gespeicherte Foto (läuft auf dem Arbeitsfaden, auf dem auch der Rückruf kommt). */
+    private fun gestalten(uri: Uri?) {
+        val s = stil
+        val t = stilTon
+        val w = stilWaerme
+        if (uri == null || s.neutral(t, w)) return
+        io.github.veritasx1.licam.data.Stil.anwenden(context, uri, s, t, w)
     }
 
     /** Auslöserton (abschaltbar, außer wo das Land ihn verlangt) und das kurze Abdunkeln. */

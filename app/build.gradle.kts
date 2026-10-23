@@ -13,8 +13,8 @@ android {
         // LiUI/LiMaterial (Glas, Fensterunschärfe) brauchen Android 12
         minSdk = 31
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.2.2"
+        versionCode = 6
+        versionName = "0.3.0"
     }
 
     buildTypes {
@@ -64,6 +64,8 @@ dependencies {
     implementation("androidx.camera:camera-video:$cameraxVersion")
     // QR-Codes: klassische Bildverarbeitung, offline, Apache-2.0 (Recherche K6)
     implementation("com.google.zxing:core:3.5.3")
+    // EXIF beim Anwenden eines Stils erhalten (K11)
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")
 }

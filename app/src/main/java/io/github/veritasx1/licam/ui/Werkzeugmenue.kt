@@ -13,6 +13,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -149,6 +151,7 @@ fun Werkzeugmenue(
                             kamera.setzeFormat(Format.entries[it]); gewaehlt = null
                         }
                         Werkzeug.BELICHTUNG -> Belichtung(kamera)
+                        Werkzeug.STILE -> Stile(kamera)
                     }
                 }
             }
@@ -160,7 +163,7 @@ fun Werkzeugmenue(
 private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, waehlen: (Werkzeug) -> Unit) {
     val werkzeuge = buildList {
         if (kamera.hatBlitz) add(Werkzeug.BLITZ)
-        if (kamera.modus == Modus.FOTO) { add(Werkzeug.TIMER); add(Werkzeug.FORMAT) }
+        if (kamera.modus == Modus.FOTO) { add(Werkzeug.TIMER); add(Werkzeug.FORMAT); add(Werkzeug.STILE) }
         if (kamera.belichtungMax > kamera.belichtungMin) add(Werkzeug.BELICHTUNG)
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -176,6 +179,7 @@ private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, waehl
                         Werkzeug.TIMER -> Triple(Symbol.TIMER, stringResource(R.string.tool_timer), if (timer == 0) stringResource(R.string.timer_off) else "$timer s")
                         Werkzeug.FORMAT -> Triple(Symbol.FORMAT, stringResource(R.string.tool_ratio), kamera.format.text)
                         Werkzeug.BELICHTUNG -> Triple(Symbol.SONNE, stringResource(R.string.tool_exposure), ev(kamera))
+                        Werkzeug.STILE -> Triple(Symbol.STILE, stringResource(R.string.tool_styles), stringResource(kamera.stil.titel))
                     }
                     Box(Modifier.weight(1f)) {
                         Column(
@@ -286,4 +290,43 @@ private fun RundKnopf(symbol: Symbol, beschreibung: String, onClick: () -> Unit)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) { SymbolBild(symbol, groesse = 16.dp) }
+}
+
+/** Stile (K11): Looks zum Antippen, darunter „Ton“ und „Wärme“ wie das iOS-Pad als zwei Regler. */
+@Composable
+private fun Stile(kamera: Kamera) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            io.github.veritasx1.licam.data.Stil.entries.forEach { s ->
+                val gewaehlt = s == kamera.stil
+                BasicText(
+                    stringResource(s.titel),
+                    Modifier
+                        .background(if (gewaehlt) Color(0xE6FFFFFF) else Color(0x26FFFFFF), RoundedCornerShape(50))
+                        .clickable { kamera.stil = s; kamera.stilTon = 0f; kamera.stilWaerme = 0f }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    style = TextStyle(color = if (gewaehlt) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Regler(stringResource(R.string.style_tone), kamera.stilTon) { kamera.stilTon = it }
+        if (!kamera.stil.mono) Regler(stringResource(R.string.style_warmth), kamera.stilWaerme) { kamera.stilWaerme = it }
+    }
+}
+
+@Composable
+private fun Regler(name: String, wert: Float, aendern: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+        BasicText(name, Modifier.width(64.dp), style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+        li.ui.LiRegler(
+            wert = (wert + 1f) / 2f,
+            onAendern = { aendern(it * 2f - 1f) },
+            modifier = Modifier.weight(1f),
+            dunkel = true,
+        )
+    }
 }

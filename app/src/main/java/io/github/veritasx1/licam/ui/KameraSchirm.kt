@@ -59,11 +59,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -244,7 +249,14 @@ fun KameraSchirm(
                     }
                 },
         ) {
-            AndroidView({ kamera.vorschau }, Modifier.fillMaxSize())
+            // Stil live im Sucher (K11): Farbmatrix als RenderEffect auf der TextureView-Vorschau
+            val stilEffekt = remember(kamera.stil, kamera.stilTon, kamera.stilWaerme) {
+                if (kamera.stil.neutral(kamera.stilTon, kamera.stilWaerme)) null
+                else android.graphics.RenderEffect.createColorFilterEffect(
+                    android.graphics.ColorMatrixColorFilter(kamera.stil.matrix(kamera.stilTon, kamera.stilWaerme)),
+                ).asComposeRenderEffect()
+            }
+            AndroidView({ kamera.vorschau }, Modifier.fillMaxSize().graphicsLayer { renderEffect = stilEffekt })
             if (einstellungen.raster) Raster()
             if (einstellungen.wasserwaage) Wasserwaage()
             z.fokus?.let { Fokusrahmen(it, z.fokusZeit, kamera, onAus = { if (!kamera.gesperrt) z.fokus = null }) }
@@ -314,6 +326,11 @@ fun KameraSchirm(
                             Werkzeug.FORMAT -> if (kamera.modus == Modus.FOTO) Knopf(Symbol.FORMAT, stringResource(R.string.tool_ratio), onLang = bearbeitenOeffnen) {
                                 kamera.setzeFormat(Format.entries[(kamera.format.ordinal + 1) % Format.entries.size])
                             }
+                            Werkzeug.STILE -> if (kamera.modus == Modus.FOTO) Knopf(
+                                Symbol.STILE, stringResource(R.string.tool_styles),
+                                farbe = if (kamera.stil != io.github.veritasx1.licam.data.Stil.STANDARD) KameraGelb else Color.White,
+                                onLang = bearbeitenOeffnen,
+                            ) { z.menue = true }
                             Werkzeug.BELICHTUNG -> Knopf(
                                 Symbol.SONNE, stringResource(R.string.tool_exposure), farbe = if (kamera.belichtung != 0) KameraGelb else Color.White,
                                 onLang = bearbeitenOeffnen,
@@ -564,8 +581,13 @@ private fun Zoomstufen(kamera: Kamera, z: Zustand) {
     val wirksam = if (kamera.ultraweit) (kamera.ultraweitFaktor ?: 1f) * kamera.zoom else kamera.zoom
     val aktiv = stufen.minByOrNull { abs(ln(it) - ln(wirksam)) } ?: 1f
     var startZoom by remember { mutableFloatStateOf(1f) }
+    val messer = rememberTextMeasurer()
     Row(
         Modifier
+            // Zoomrad (Michelle 0.2.2): beim Ziehen eine halbrunde Skala über dem Auslöser, die Stufen blenden aus
+            .drawWithContent {
+                if (!z.zoomRad) drawContent() else zeichneZoomrad(messer, wirksam, stufen, kamera)
+            }
             .glas(RoundedCornerShape(50))
             .padding(horizontal = 3.dp, vertical = 3.dp)
             .pointerInput(Unit) {
@@ -599,6 +621,53 @@ private fun Zoomstufen(kamera: Kamera, z: Zustand) {
             }
         }
     }
+}
+
+/** Halbrunde Skala: Striche im Logarithmus des Zooms, beschriftete Stufen, oben in der Mitte der Wert in Gelb. */
+private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.zeichneZoomrad(
+    messer: androidx.compose.ui.text.TextMeasurer,
+    wert: Float,
+    stufen: List<Float>,
+    kamera: Kamera,
+) {
+    val r = 190.dp.toPx()
+    val mitte = Offset(size.width / 2, size.height + r - 46.dp.toPx())
+    val gradJeVerdopplung = 34f
+    val bereich = 62f
+    // dunkles Band hinter der Skala
+    drawArc(
+        Color(0x66000000), -90f - bereich, 2 * bereich, false,
+        topLeft = Offset(mitte.x - r, mitte.y - r), size = Size(2 * r, 2 * r),
+        style = Stroke(64.dp.toPx()),
+    )
+    val untere = (kamera.ultraweitFaktor ?: kamera.zoomMin).coerceAtMost(kamera.zoomMin).coerceAtLeast(0.5f)
+    val obere = kamera.zoomMax * (if (kamera.ultraweit) (kamera.ultraweitFaktor ?: 1f) else 1f).let { if (it < 1f) 1f / it else 1f }
+    fun winkel(v: Float) = -90f + (ln(v / wert) / ln(2f)) * gradJeVerdopplung
+    fun punkt(grad: Float, abstand: Float): Offset {
+        val rad = Math.toRadians(grad.toDouble())
+        return Offset(mitte.x + abstand * kotlin.math.cos(rad).toFloat(), mitte.y + abstand * kotlin.math.sin(rad).toFloat())
+    }
+    var v = untere
+    while (v <= obere * 1.001f) {
+        val g = winkel(v)
+        if (abs(g + 90f) <= bereich) {
+            val gross = stufen.any { abs(it - v) < 0.01f }
+            val laenge = if (gross) 12.dp.toPx() else 6.dp.toPx()
+            drawLine(Color.White.copy(alpha = if (gross) 1f else 0.7f), punkt(g, r - 14.dp.toPx()), punkt(g, r - 14.dp.toPx() - laenge), 1.dp.toPx())
+            if (gross) {
+                val text = messer.measure(formatZoom(v), TextStyle(color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+                val p = punkt(g, r - 36.dp.toPx())
+                drawText(text, topLeft = Offset(p.x - text.size.width / 2, p.y - text.size.height / 2))
+            }
+        }
+        v *= 2f.pow(0.1f)
+        stufen.firstOrNull { it > v / 2f.pow(0.1f) && it < v }?.let { v = it }
+    }
+    // Zeiger und Wert oben in der Mitte
+    drawLine(KameraGelb, punkt(-90f, r - 10.dp.toPx()), punkt(-90f, r - 30.dp.toPx()), 2.dp.toPx())
+    val wertText = messer.measure(formatZoom(wert) + "×", TextStyle(color = KameraGelb, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+    val oben = punkt(-90f, r + 14.dp.toPx())
+    drawText(wertText, topLeft = Offset(oben.x - wertText.size.width / 2, oben.y - wertText.size.height))
 }
 
 private fun formatZoom(z: Float): String {

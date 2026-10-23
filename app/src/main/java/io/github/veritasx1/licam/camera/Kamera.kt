@@ -176,6 +176,23 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         ton.release()
     }
 
+    /** Höchste Bildrate für die Zeitlupe (0 = das Gerät kann keine ≥ 60 Bilder/s, Modus fehlt dann im Rad). */
+    var zeitlupeFps by mutableIntStateOf(0)
+        private set
+    /** Zeitlupe oder Zeitraffer wird nach der Aufnahme umgerechnet. */
+    var verarbeitet by mutableStateOf(false)
+        private set
+
+    /** Modi, die dieses Gerät kann, in Rad-Reihenfolge. */
+    fun modi(): List<Modus> = Modus.entries.filter { it != Modus.ZEITLUPE || zeitlupeFps >= 60 }
+
+    /** Ein Schritt im Modusrad: −1 = nach links (Richtung Zeitraffer), +1 = nach rechts (Richtung Foto). */
+    fun modusSchritt(schritt: Int) {
+        val liste = modi()
+        val i = liste.indexOf(modus)
+        liste.getOrNull(i + schritt)?.let { setzeModus(it) }
+    }
+
     fun setzeModus(neu: Modus) {
         if (neu == modus || nimmtAuf) return
         modus = neu
@@ -216,7 +233,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         blitz = neu
         foto?.flashMode = blitzModus()
         // Video: „Blitz“ ist Dauerlicht (wie iOS im Videomodus)
-        camera?.cameraControl?.enableTorch(modus == Modus.VIDEO && neu == Blitz.EIN)
+        camera?.cameraControl?.enableTorch(modus.video && neu == Blitz.EIN)
     }
 
     fun naechsterBlitz() = setzeBlitz(
@@ -326,14 +343,18 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     @SuppressLint("MissingPermission")
     fun videoStart() {
         val capture = video ?: return
-        if (nimmtAuf) return
+        if (nimmtAuf || verarbeitet) return
+        if (modus == Modus.ZEITLUPE || modus == Modus.ZEITRAFFER) {
+            sonderStart(capture)
+            return
+        }
         val optionen = MediaStoreOutputOptions.Builder(context.contentResolver, android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             .setContentValues(Ablage.videoWerte())
             .apply { if (einstellungen.ortsangabe) ort()?.let { setLocation(it) } }
             .build()
         val vorbereitet = capture.output.prepareRecording(context, optionen)
             .apply { if (darf(Manifest.permission.RECORD_AUDIO)) withAudioEnabled() }
-        if (modus == Modus.VIDEO && blitz == Blitz.EIN) camera?.cameraControl?.enableTorch(true)
+        if (modus.video && blitz == Blitz.EIN) camera?.cameraControl?.enableTorch(true)
         nimmtAuf = true
         pausiert = false
         dauerMs = 0
@@ -356,10 +377,85 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
     }
 
+    /** Zeitlupe/Zeitraffer: ohne Ton in eine Zwischendatei, danach im Tempo umrechnen und in die Mediathek. */
+    private fun sonderStart(capture: VideoCapture<Recorder>) {
+        val art = modus
+        val roh = java.io.File(context.cacheDir, "roh_${System.currentTimeMillis()}.mp4")
+        nimmtAuf = true
+        pausiert = false
+        dauerMs = 0
+        if (einstellungen.ausloeserton) ton.play(MediaActionSound.START_VIDEO_RECORDING)
+        aufnahme = capture.output.prepareRecording(context, androidx.camera.video.FileOutputOptions.Builder(roh).build())
+            .start(haupt) { ereignis ->
+                when (ereignis) {
+                    is VideoRecordEvent.Status -> dauerMs = ereignis.recordingStats.recordedDurationNanos / 1_000_000
+                    is VideoRecordEvent.Finalize -> {
+                        nimmtAuf = false
+                        aufnahme = null
+                        if (ereignis.hasError() && ereignis.error != VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA || !roh.exists()) {
+                            roh.delete()
+                        } else {
+                            val tempo = if (art == Modus.ZEITRAFFER) maxOf(15f, dauerMs / 1000f / 30f) else 30f / zeitlupeFps.coerceAtLeast(60)
+                            umrechnen(roh, tempo)
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+    }
+
+    /** Tempo ändern (media3): Zeitraffer schneller und auf 30 Bilder/s ausgedünnt, Zeitlupe langsamer. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun umrechnen(roh: java.io.File, tempo: Float) {
+        verarbeitet = true
+        val aus = java.io.File(context.cacheDir, "fertig_${System.currentTimeMillis()}.mp4")
+        val effekte = androidx.media3.transformer.Effects(
+            emptyList(),
+            listOf(
+                androidx.media3.effect.SpeedChangeEffect(tempo),
+                androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(30f),
+            ),
+        )
+        val stueck = androidx.media3.transformer.EditedMediaItem.Builder(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(roh)))
+            .setRemoveAudio(true)
+            .setEffects(effekte)
+            .build()
+        val fertig = { ok: Boolean ->
+            arbeiter.execute {
+                if (ok) speichereVideo(aus)
+                roh.delete()
+                aus.delete()
+                ladeLetzte()
+                haupt.execute { verarbeitet = false }
+            }
+        }
+        androidx.media3.transformer.Transformer.Builder(context)
+            .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
+            .addListener(object : androidx.media3.transformer.Transformer.Listener {
+                override fun onCompleted(c: androidx.media3.transformer.Composition, r: androidx.media3.transformer.ExportResult) = fertig(true)
+                override fun onError(
+                    c: androidx.media3.transformer.Composition,
+                    r: androidx.media3.transformer.ExportResult,
+                    e: androidx.media3.transformer.ExportException,
+                ) {
+                    Log.w(TAG, "Umrechnen fehlgeschlagen", e)
+                    fertig(false)
+                }
+            })
+            .build()
+            .start(stueck, aus.absolutePath)
+    }
+
+    private fun speichereVideo(datei: java.io.File) {
+        val resolver = context.contentResolver
+        val uri = resolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, Ablage.videoWerte()) ?: return
+        resolver.openOutputStream(uri)?.use { out -> datei.inputStream().use { it.copyTo(out) } }
+    }
+
     fun videoStopp() {
         aufnahme?.stop()
         if (einstellungen.ausloeserton) ton.play(MediaActionSound.STOP_VIDEO_RECORDING)
-        if (modus != Modus.VIDEO || blitz != Blitz.EIN) camera?.cameraControl?.enableTorch(false)
+        if (!modus.video || blitz != Blitz.EIN) camera?.cameraControl?.enableTorch(false)
     }
 
     fun pauseUmschalten() {
@@ -384,7 +480,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             if (front) front = false
             return
         }
-        val video = modus == Modus.VIDEO
+        val video = modus.video
         val verhaeltnis = if (video || format == Format.SECHZEHN_NEUN) AspectRatio.RATIO_16_9 else AspectRatio.RATIO_4_3
         val aufloesung = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
@@ -408,7 +504,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         val recorder = Recorder.Builder()
             .setQualitySelector(QualitySelector.from(qualitaet, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
             .build()
-        val videoCapture = VideoCapture.Builder(recorder).setTargetRotation(drehung).build()
+        val videoCapture = VideoCapture.Builder(recorder).setTargetRotation(drehung).apply {
+            // Zeitlupe: höchste Bildrate, die das Gerät in einer normalen Sitzung anbietet (K10)
+            if (modus == Modus.ZEITLUPE && zeitlupeFps >= 60) setTargetFrameRate(android.util.Range(zeitlupeFps, zeitlupeFps))
+        }.build()
         val analyse = if (!video && einstellungen.qrScannen) {
             ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -444,6 +543,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             zoom = z.zoomRatio
             zoomMin = z.minZoomRatio
             zoomMax = z.maxZoomRatio
+        }
+        if (!front) {
+            zeitlupeFps = runCatching { cam.cameraInfo.supportedFrameRateRanges.filter { it.upper >= 60 }.maxOfOrNull { it.upper } }
+                .getOrNull() ?: 0
         }
         val ev = cam.cameraInfo.exposureState
         belichtungMin = ev.exposureCompensationRange.lower

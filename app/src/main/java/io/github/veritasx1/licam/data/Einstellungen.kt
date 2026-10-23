@@ -6,7 +6,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** Aufnahmeart unter dem Auslöser (Recherche 1.2: ab Werk sichtbar „Foto“ und „Video“). */
-enum class Modus { FOTO, VIDEO }
+enum class Modus(val video: Boolean, val titel: Int) {
+    // Reihenfolge im Rad von links nach rechts wie iOS (Recherche 2: Zeitlupe/Zeitraffer „nach rechts“ von Foto aus)
+    ZEITRAFFER(true, io.github.veritasx1.licam.R.string.mode_timelapse),
+    ZEITLUPE(true, io.github.veritasx1.licam.R.string.mode_slomo),
+    VIDEO(true, io.github.veritasx1.licam.R.string.mode_video),
+    FOTO(false, io.github.veritasx1.licam.R.string.mode_photo),
+}
 
 /** Blitz wie iOS: Automatisch → Ein → Aus (H-Werkz). */
 enum class Blitz { AUTO, EIN, AUS }

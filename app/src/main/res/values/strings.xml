@@ -3,6 +3,9 @@
     <string name="app_name">LiCam</string>
     <string name="mode_photo">Foto</string>
     <string name="mode_video">Video</string>
+    <string name="mode_slomo">Slo-Mo</string>
+    <string name="mode_timelapse">Zeitraffer</string>
+    <string name="processing">Wird gesichert …</string>
     <string name="tool_flash">Blitz</string>
     <string name="tool_timer">Timer</string>
     <string name="tool_ratio">Format</string>

@@ -11,6 +11,7 @@ import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -140,7 +141,7 @@ fun KameraSchirm(
     fun ausloesen() {
         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         when {
-            kamera.modus == Modus.VIDEO -> if (kamera.nimmtAuf) kamera.videoStopp() else kamera.videoStart()
+            kamera.modus.video -> if (kamera.nimmtAuf) kamera.videoStopp() else kamera.videoStart()
             z.quickTake -> { kamera.videoStopp(); z.quickTake = false; z.quickTakeGesperrt = false }
             z.countdown > 0 -> { timerJob?.cancel(); z.countdown = 0 }
             z.timer > 0 -> timerJob = scope.launch {
@@ -178,7 +179,7 @@ fun KameraSchirm(
             .background(Color.Black),
     ) {
         val breite = maxWidth
-        val video = kamera.modus == Modus.VIDEO || z.quickTake
+        val video = kamera.modus.video || z.quickTake
         // Sucherrahmen: Foto im gewählten Format, Video 16:9; unter der oberen Leiste, leicht über der Mitte
         val verhaeltnis = if (video) 16f / 9f else kamera.format.hoch
         val rahmenHoehe = (breite * verhaeltnis).coerceAtMost(maxHeight)
@@ -225,7 +226,8 @@ fun KameraSchirm(
                             if (belichtungGezogen) return@detectDragGestures
                             when {
                                 abs(summe.x) > schwelle && abs(summe.x) > abs(summe.y) * 1.5f && !aufnahmeLaeuft ->
-                                    kamera.setzeModus(if (summe.x > 0) Modus.VIDEO else Modus.FOTO)
+                                    // Drehrad: Finger nach rechts holt den linken Nachbarn in die Mitte
+                                    kamera.modusSchritt(if (summe.x > 0) -1 else 1)
                                 -summe.y > schwelle && abs(summe.y) > abs(summe.x) * 1.5f -> z.menue = true
                                 summe.y > schwelle && abs(summe.y) > abs(summe.x) * 1.5f -> z.menue = false
                             }
@@ -281,10 +283,13 @@ fun KameraSchirm(
             if (aufnahmeLaeuft) {
                 Laufzeit(kamera.dauerMs, kamera.pausiert, Modifier.align(Alignment.Center))
             } else {
-                if (kamera.modus == Modus.VIDEO) {
+                if (kamera.modus.video) {
                     // Videoformat oben links antippen (H-Video); hier wechselt ein Tipp durch die Auflösungen
                     BasicText(
-                        einstellungen.videoQualitaet.text + " · 30",
+                        einstellungen.videoQualitaet.text + " · " + when (kamera.modus) {
+                            Modus.ZEITLUPE -> kamera.zeitlupeFps
+                            else -> 30
+                        },
                         Modifier
                             .align(Alignment.CenterStart)
                             .glas(RoundedCornerShape(50))
@@ -474,6 +479,18 @@ private fun Miniatur(kamera: Kamera, modifier: Modifier, zurAnsicht: () -> Unit)
             .clickable { zurAnsicht() },
     ) {
         kamera.letzte?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (kamera.verarbeitet) {
+            // Zeitlupe/Zeitraffer wird umgerechnet: drehender Bogen über der Miniatur
+            val drehen = androidx.compose.animation.core.rememberInfiniteTransition(label = "sichern")
+            val w by drehen.animateFloat(
+                0f, 360f,
+                androidx.compose.animation.core.infiniteRepeatable(tween(900, easing = androidx.compose.animation.core.LinearEasing)),
+                label = "winkel",
+            )
+            Canvas(Modifier.fillMaxSize().background(Color(0x66000000)).padding(10.dp)) {
+                drawArc(Color.White, w, 270f, false, style = Stroke(2.dp.toPx()))
+            }
+        }
         if (kamera.serienZahl > 0) {
             BasicText(kamera.serienZahl.toString(), Modifier.align(Alignment.Center), style = weiss.copy(fontSize = 15.sp))
         }
@@ -487,14 +504,14 @@ private fun Miniatur(kamera: Kamera, modifier: Modifier, zurAnsicht: () -> Unit)
 @Composable
 private fun Ausloeser(kamera: Kamera, z: Zustand, modifier: Modifier, ausloesen: () -> Unit) {
     val view = LocalView.current
-    val videoRing = kamera.modus == Modus.VIDEO || z.quickTake
+    val videoRing = kamera.modus.video || z.quickTake
     var versatz by remember { mutableFloatStateOf(0f) }
     var serie by remember { mutableStateOf(false) }
     val laeuft = kamera.nimmtAuf
     // weiße Scheibe Ø 55 im Ring Ø 66 (0,83); während der Aufnahme das kleinere rote Quadrat
     val innen by animateFloatAsState(if (laeuft) 0.45f else 55f / 66f, tween(200), label = "innen")
     val beschreibung = stringResource(
-        if (kamera.modus == Modus.VIDEO || z.quickTake) (if (laeuft) R.string.record_stop else R.string.record_start) else R.string.shutter,
+        if (kamera.modus.video || z.quickTake) (if (laeuft) R.string.record_stop else R.string.record_start) else R.string.shutter,
     )
     Box(
         modifier
@@ -689,15 +706,17 @@ private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
                 var summe = Offset.Zero
                 detectDragGestures(onDragStart = { summe = Offset.Zero }, onDragEnd = {
                     when {
-                        summe.x > 40.dp.toPx() -> kamera.setzeModus(Modus.VIDEO)
-                        summe.x < -40.dp.toPx() -> kamera.setzeModus(Modus.FOTO)
+                        summe.x > 40.dp.toPx() -> kamera.modusSchritt(-1)
+                        summe.x < -40.dp.toPx() -> kamera.modusSchritt(1)
                         summe.y < -40.dp.toPx() -> menue()
                     }
                 }) { c, d -> summe += d; c.consume() }
             },
     ) {
         // Drehrad: Video liegt links von Foto
-        for (m in listOf(Modus.VIDEO, Modus.FOTO)) {
+        // Ab Werk „Video“ und „Foto“ (iOS 26); in Zeitraffer/Slo-Mo steht der Modus neben „Video“
+        val segmente = if (kamera.modus == Modus.FOTO || kamera.modus == Modus.VIDEO) listOf(Modus.VIDEO, Modus.FOTO) else listOf(kamera.modus, Modus.VIDEO)
+        for (m in segmente) {
             val gewaehlt = kamera.modus == m
             Box(
                 Modifier
@@ -708,7 +727,7 @@ private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 BasicText(
-                    stringResource(if (m == Modus.FOTO) R.string.mode_photo else R.string.mode_video).uppercase(),
+                    stringResource(m.titel).uppercase(),
                     style = weiss.copy(fontSize = 13.sp, letterSpacing = 0.5.sp, color = if (gewaehlt) ModusGelb else Color.White),
                 )
             }

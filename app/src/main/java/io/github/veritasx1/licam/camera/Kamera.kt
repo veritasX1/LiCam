@@ -128,6 +128,9 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         private set
     var mehrbildGesamt by mutableIntStateOf(0)
         private set
+    /** Wie viele HDR-/Nachtbilder noch im Hintergrund verrechnet werden (drehender Bogen auf der Miniatur). */
+    var rechnet by mutableIntStateOf(0)
+        private set
 
     /** Fotografischer Stil (K11): gilt bis zur Änderung oder bis die App geschlossen wird (H-Stile). */
     var stil by mutableStateOf(io.github.veritasx1.licam.data.Stil.STANDARD)
@@ -147,6 +150,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     private val arbeiter = Executors.newSingleThreadExecutor()
     /** Die QR-Analyse läuft für sich, damit Speichern und Vorschaubilder nicht hinter ihr warten. */
     private val analyseArbeiter = Executors.newSingleThreadExecutor()
+    /** HDR-/Nachtbilder werden für sich verrechnet, normale Fotos warten nicht dahinter. */
+    private val rechenArbeiter = Executors.newSingleThreadExecutor()
     private val haupt = ContextCompat.getMainExecutor(context)
     private val ton = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) }
     private val qr = QrLeser { text -> haupt.execute { qrText = text } }
@@ -187,6 +192,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun schliessen() {
         arbeiter.shutdown()
         analyseArbeiter.shutdown()
+        rechenArbeiter.shutdown()
         ton.release()
     }
 
@@ -339,9 +345,17 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         mehrbildGesamt = reihe.size
         mehrbildFertig = 0
         rueckmeldung()
+        // Miniatur sofort aus dem Sucher; das fertige Bild ersetzt sie nach dem Verrechnen
+        vorschau.bitmap?.let { b ->
+            val s = 192f / minOf(b.width, b.height)
+            letzte = Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true)
+        }
         fun weiter(i: Int) {
             if (i >= reihe.size) {
                 camera?.cameraControl?.setExposureCompensationIndex(vorher)
+                // Aufnahme fertig: gleich weiter fotografieren, verrechnet wird im Hintergrund (Michelle 0.6.0)
+                mehrbildFertig = -1
+                rechnet++
                 verrechnen(bilder, nacht, drehungBild)
                 return
             }
@@ -381,7 +395,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     }
 
     private fun verrechnen(bilder: List<ByteArray>, nacht: Boolean, drehungBild: Int) {
-        arbeiter.execute {
+        rechenArbeiter.execute {
             val bild = runCatching { if (nacht) Mehrbild.nacht(bilder) else Mehrbild.hdr(bilder) }
                 .onFailure { Log.w(TAG, "Mehrbild nicht verrechnet", it) }.getOrNull()
             // Notfalls das mittlere Bild unverändert sichern – nie eine Aufnahme verlieren
@@ -411,7 +425,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 }
             }
             ladeLetzte()
-            haupt.execute { mehrbildFertig = -1 }
+            haupt.execute { rechnet = (rechnet - 1).coerceAtLeast(0) }
         }
     }
 
@@ -700,8 +714,13 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
             .build()
         val preview = Preview.Builder().setResolutionSelector(aufloesung).build().also { it.surfaceProvider = vorschau.surfaceProvider }
+        // Fotos in der höchsten Auflösung des Seitenverhältnisses (Michelle 0.6.0: 8 statt 12,5 MP am g84)
+        val fotoAufloesung = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+            .setResolutionStrategy(androidx.camera.core.resolutionselector.ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+            .build()
         val capture = ImageCapture.Builder()
-            .setResolutionSelector(aufloesung)
+            .setResolutionSelector(fotoAufloesung)
             // „Schnellere Aufnahmen priorisieren“ ist bei iOS ab Werk an; Zero Shutter Lag, wo das Gerät es kann
             .setCaptureMode(
                 if (runCatching { p.getCameraInfo(selektor).isZslSupported }.getOrDefault(false)) ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG

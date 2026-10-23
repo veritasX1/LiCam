@@ -540,7 +540,7 @@ private fun Miniatur(kamera: Kamera, modifier: Modifier, zurAnsicht: () -> Unit)
             .clickable { zurAnsicht() },
     ) {
         kamera.letzte?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        if (kamera.verarbeitet) {
+        if (kamera.verarbeitet || kamera.rechnet > 0) {
             // Zeitlupe/Zeitraffer wird umgerechnet: drehender Bogen über der Miniatur
             val drehen = androidx.compose.animation.core.rememberInfiniteTransition(label = "sichern")
             val w by drehen.animateFloat(

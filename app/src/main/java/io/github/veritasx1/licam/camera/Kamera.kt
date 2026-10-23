@@ -570,10 +570,25 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }.build()
         val analyse = if (modus == Modus.ZEITRAFFER) {
             // Zeitraffer schreibt Bilder der Analyse selbst (ZeitrafferAufnahme) – kein Video-Encoder der Kamera
+            // in der eingestellten Videoqualität (Michelle 0.4.2: die Analyse lieferte ab Werk nur 960 × 540)
+            val groesse = when (einstellungen.videoQualitaet) {
+                VideoQualitaet.HD -> android.util.Size(1280, 720)
+                VideoQualitaet.FHD -> android.util.Size(1920, 1080)
+                VideoQualitaet.UHD -> android.util.Size(3840, 2160)
+            }
             ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                .setResolutionSelector(aufloesung)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy(AspectRatio.RATIO_16_9, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+                        .setResolutionStrategy(
+                            androidx.camera.core.resolutionselector.ResolutionStrategy(
+                                groesse, androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                            ),
+                        )
+                        .build(),
+                )
                 .setTargetRotation(drehung)
                 .build().also { it.setAnalyzer(analyseArbeiter) { bild -> bild.use { zeitraffer?.bild(it) } } }
         } else if (!video && einstellungen.qrScannen) {
@@ -586,7 +601,9 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
         p.unbindAll()
         val cam = try {
-            p.bindToLifecycle(owner, selektor, gruppe(preview, capture, if (modus == Modus.ZEITRAFFER) null else videoCapture, analyse))
+            // Zeitraffer: nur Sucher und Analyse, damit die Kamera die volle Videoauflösung liefern kann
+            if (modus == Modus.ZEITRAFFER) p.bindToLifecycle(owner, selektor, gruppe(preview, null, null, analyse))
+            else p.bindToLifecycle(owner, selektor, gruppe(preview, capture, videoCapture, analyse))
         } catch (e: IllegalArgumentException) {
             // Das Gerät schafft nicht alle Ströme zugleich: ohne QR-Analyse
             Log.i(TAG, "Ohne QR-Analyse gebunden: ${e.message}")
@@ -599,7 +616,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             }
         }
         camera = cam
-        foto = capture
+        foto = if (modus == Modus.ZEITRAFFER) null else capture
         this.video = videoCapture
         this.analyse = analyse
         hatBlitz = cam.cameraInfo.hasFlashUnit()
@@ -653,12 +670,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         ultraweitFaktor = ((hauptWeite / kandidat.second) * 10).roundToInt() / 10f
     }
 
-    private fun gruppe(preview: Preview, capture: ImageCapture, video: VideoCapture<Recorder>?, analyse: ImageAnalysis?): UseCaseGroup =
+    private fun gruppe(preview: Preview, capture: ImageCapture?, video: VideoCapture<Recorder>?, analyse: ImageAnalysis?): UseCaseGroup =
         UseCaseGroup.Builder().apply {
             // Was im Sucherrahmen zu sehen ist, ist auch auf dem Bild (1:1 schneidet aus 4:3)
             vorschau.viewPort?.let { setViewPort(it) }
             addUseCase(preview)
-            addUseCase(capture)
+            capture?.let { addUseCase(it) }
             video?.let { addUseCase(it) }
             analyse?.let { addUseCase(it) }
         }.build()

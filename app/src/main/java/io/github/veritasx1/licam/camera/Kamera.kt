@@ -738,7 +738,9 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             .setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
             .build()
         val capture = ImageCapture.Builder()
-            .setResolutionSelector(fotoAufloesung)
+            // Während QuickTake das Foto (Standbild) in normaler Größe, sonst drückt es die Videogröße (Michelle 0.7.2:
+            // QuickTake nur 720 × 960)
+            .setResolutionSelector(if (mitVideo) aufloesung else fotoAufloesung)
             // „Schnellere Aufnahmen priorisieren“ ist bei iOS ab Werk an; Zero Shutter Lag, wo das Gerät es kann
             .setCaptureMode(
                 if (runCatching { p.getCameraInfo(selektor).isZslSupported }.getOrDefault(false)) ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
@@ -798,7 +800,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 )
                 .setTargetRotation(drehung)
                 .build().also { it.setAnalyzer(analyseArbeiter) { bild -> bild.use { zeitraffer?.bild(it) } } }
-        } else if (!video && einstellungen.qrScannen) {
+        } else if (!video && !mitVideo && einstellungen.qrScannen) {
             ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(aufloesung)

@@ -132,6 +132,22 @@ fun KameraSchirm(
     zurAnsicht: () -> Unit,
     ausloeser: AusloeserSignal,
 ) {
+    // Liquid Glass bricht das Livebild (Olaf 23.10.): eine Quelle für alle Glasflächen dieses Bildschirms
+    val liveGlas = remember { LiveGlas() }
+    LiveGlasQuelle(liveGlas, kamera.vorschau)
+    androidx.compose.runtime.CompositionLocalProvider(LocalLiveGlas provides liveGlas) {
+        KameraInhalt(kamera, einstellungen, zuEinstellungen, zurAnsicht, ausloeser)
+    }
+}
+
+@Composable
+private fun KameraInhalt(
+    kamera: Kamera,
+    einstellungen: Einstellungen,
+    zuEinstellungen: () -> Unit,
+    zurAnsicht: () -> Unit,
+    ausloeser: AusloeserSignal,
+) {
     val z = remember { Zustand() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current

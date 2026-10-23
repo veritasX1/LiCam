@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
  * gibt es keine vorab unscharfe Fassung wie bei LiLaunch; deshalb durchscheinendes Dunkel mit heller Lichtkante oben
  * links, die zur Gegenseite ausläuft. Maße und Werte sind geschätzt, bis Michelle am iPhone misst (Recherche 8.1).
  */
-fun Modifier.glas(form: Shape, hell: Boolean = false): Modifier = this
+fun Modifier.glasFlach(form: Shape, hell: Boolean = false): Modifier = this
     .clip(form)
     .background(if (hell) Color(0x59FFFFFF) else Color(0x47000000), form)
     .background(

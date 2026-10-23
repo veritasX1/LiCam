@@ -1,0 +1,18 @@
+LiCam – Copyright 2026, LiSoftware
+
+LiCam bindet LiMaterial ein (gemeinsame Glas- und Bewegungsbibliothek der
+Li-Apps). LiMaterial übernimmt Werte, Formeln und Messdaten aus Projekten unter
+der MIT-Lizenz:
+
+  Liquidum – https://github.com/mohamedalsamrai/liquidum
+  Copyright (c) 2026 Mohammed AL-Samarraie
+  Lizenz: MIT
+
+  liquid-glass-studio – https://github.com/iyinchao/liquid-glass-studio
+  Copyright (c) 2024 Charles Yin
+  Lizenz: MIT
+
+Wortlaut der Lizenzen und Zuordnung: LiMaterial/NOTICE.
+
+Weitere Bibliotheken: AndroidX/CameraX und Jetpack Compose (Google, Apache 2.0),
+ZXing (Apache 2.0), Kotlin-Bibliotheken (Apache 2.0).

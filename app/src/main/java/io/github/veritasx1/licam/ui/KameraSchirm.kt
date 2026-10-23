@@ -203,10 +203,14 @@ fun KameraSchirm(
                 .pointerInput(kamera.modus, aufnahmeLaeuft) {
                     // Wischen: waagrecht = Modus wie ein Drehrad (Recherche 1.2), nach oben = Werkzeugmenü (H-Werkz)
                     var summe = Offset.Zero
+                    // Ein Zug, der die Belichtung verschoben hat, öffnet weder das Menü noch wechselt er den Modus
+                    // (Michelle 0.1.1, K2: Sonne nach oben gezogen öffnete auch das Werkzeugmenü)
+                    var belichtungGezogen = false
                     detectDragGestures(
-                        onDragStart = { summe = Offset.Zero },
+                        onDragStart = { summe = Offset.Zero; belichtungGezogen = false },
                         onDragEnd = {
                             val schwelle = 60.dp.toPx()
+                            if (belichtungGezogen) return@detectDragGestures
                             when {
                                 abs(summe.x) > schwelle && abs(summe.x) > abs(summe.y) * 1.5f && !aufnahmeLaeuft ->
                                     kamera.setzeModus(if (summe.x > 0) Modus.VIDEO else Modus.FOTO)
@@ -217,7 +221,8 @@ fun KameraSchirm(
                     ) { change, drag ->
                         // Nach einem Fokustipp verschiebt senkrechtes Ziehen die Belichtung (die Sonne am Rahmen)
                         val f = z.fokus
-                        if (f != null && abs(drag.y) > abs(drag.x)) {
+                        if (f != null && (belichtungGezogen || abs(drag.y) > abs(drag.x))) {
+                            belichtungGezogen = true
                             val schritte = -drag.y / 6.dp.toPx()
                             belichtungsRest += schritte
                             val ganz = belichtungsRest.toInt()

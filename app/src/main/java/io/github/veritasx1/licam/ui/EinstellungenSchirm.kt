@@ -48,7 +48,9 @@ fun EinstellungenSchirm(einstellungen: Einstellungen, zurueck: () -> Unit, ortEr
     LiNavigationLayout(
         titel = stringResource(R.string.settings),
         state = state,
-        modifier = Modifier.fillMaxSize().nestedScroll(state.nestedScrollConnection),
+        // Seitengrund selbst malen (#F2F2F7 bzw. Schwarz): LiNavigationLayout hat keinen, der große Titel stand
+        // schwarz auf dem schwarzen Fenster (Michelle 0.1.1, K5)
+        modifier = Modifier.fillMaxSize().background(LiFarben.gruppiert(dunkel)).nestedScroll(state.nestedScrollConnection),
         onZurueck = zurueck,
         zurueckBeschreibung = stringResource(R.string.back),
         dunkel = dunkel,

@@ -44,7 +44,7 @@ fun Modifier.glas(form: Shape, hell: Boolean = false): Modifier = this
 val KameraGelb = Color(0xFFFFD60A)
 
 /** Rot der Aufnahmetaste und der Laufzeit. */
-val KameraRot = Color(0xFFFF3B30)
+val KameraRot = Color(0xFFEB4B46) // Aufnahmeknopf am iPhone SE 2 (Michelle 18:30)
 
 /** Gewählter Modus in der Moduskapsel (iPhone SE 2, iOS 26.5, Michelle gemessen). */
 val ModusGelb = Color(0xFFFEF657)

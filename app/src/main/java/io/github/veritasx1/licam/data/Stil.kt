@@ -20,8 +20,10 @@ enum class Stil(val titel: Int, val saettigung: Float, val kontrast: Float, val 
     STANDARD(R.string.style_standard, 1f, 1f, 0f),
     LEBENDIG(R.string.style_vivid, 1.35f, 1.05f, 0f),
     KONTRASTREICH(R.string.style_rich, 1.1f, 1.25f, 0f),
-    WARM(R.string.style_warm, 1.05f, 1f, 0.35f),
-    KUEHL(R.string.style_cool, 1f, 1f, -0.35f),
+    // Warm/Kühl als Farbton (Kanalverstärkung), nicht als Versatz: der hob auch Grau zu kräftigen Farben (Michelle 0.6.1:
+    // Sättigung ×2,5)
+    WARM(R.string.style_warm, 0.95f, 1f, 1f),
+    KUEHL(R.string.style_cool, 0.95f, 1f, -1f),
     DRAMATISCH(R.string.style_dramatic, 0.8f, 1.35f, 0f),
     MONO(R.string.style_mono, 0f, 1.05f, 0f, mono = true),
     SILBERTON(R.string.style_silvertone, 0f, 1.15f, 0f, mono = true, tonung = 0.06f),
@@ -38,9 +40,12 @@ enum class Stil(val titel: Int, val saettigung: Float, val kontrast: Float, val 
         val k = kontrast * (1f + 0.4f * ton)
         val versatz = 128f * (1f - k)
         m.postConcat(ColorMatrix(floatArrayOf(k, 0f, 0f, 0f, versatz, 0f, k, 0f, 0f, versatz, 0f, 0f, k, 0f, versatz, 0f, 0f, 0f, 1f, 0f)))
-        val w = this.waerme * 40f
+        // Farbton: Rot hoch und Blau runter (bzw. umgekehrt) als Faktor, Grau bleibt fast grau
+        val rot = 1f + 0.07f * this.waerme
+        val blau = 1f - 0.09f * this.waerme
+        val gruen = 1f + 0.01f * this.waerme
         val t = tonung * 255f
-        m.postConcat(ColorMatrix(floatArrayOf(1f, 0f, 0f, 0f, w + t, 0f, 1f, 0f, 0f, t * 0.6f, 0f, 0f, 1f, 0f, -w, 0f, 0f, 0f, 1f, 0f)))
+        m.postConcat(ColorMatrix(floatArrayOf(rot, 0f, 0f, 0f, t, 0f, gruen, 0f, 0f, t * 0.6f, 0f, 0f, blau, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
         if (palette >= 1f) return m
         // Palette: zwischen unverändertem Bild und vollem Stil mischen
         val a = m.array

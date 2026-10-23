@@ -110,8 +110,11 @@ fun Werkzeugmenue(
                 Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
-                    .glas(RoundedCornerShape(34.dp))
+                    // iPhone SE 2 (Michelle 18:29): ein Glasfeld unten, ≈ 6 pt Rand, 8 pt unten, deckt Auslöser, Modi,
+                    // Miniatur und Wechsel ganz ab – nichts scheint durch
+                    .padding(start = 6.dp, end = 6.dp, bottom = 8.dp)
+                    .background(Color(0xF0202022), RoundedCornerShape(40.dp))
+                    .glas(RoundedCornerShape(40.dp))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                     .pointerInput(Unit) {
                         var summe = 0f
@@ -121,16 +124,16 @@ fun Werkzeugmenue(
                     }
                     .padding(16.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (bearbeiten) {
-                        Spacer(Modifier.weight(1f))
-                        TextKnopf(stringResource(R.string.tool_done), hell = true) { bearbeiten = false }
-                    } else {
-                        RundKnopf(Symbol.SCHLIESSEN, stringResource(R.string.tool_close)) { if (gewaehlt != null) gewaehlt = null else schliessen() }
-                        Spacer(Modifier.width(8.dp))
-                        if (gewaehlt == null) TextKnopf(stringResource(R.string.tool_edit)) { bearbeiten = true }
-                        Spacer(Modifier.weight(1f))
-                        RundKnopf(Symbol.ZAHNRAD, stringResource(R.string.settings), zuEinstellungen)
+                // Kein X und kein Zahnrad (iPhone): schließen per Tipp daneben oder Wisch nach unten. „Bearbeiten“/„Fertig“
+                // aus iOS 27 (K8) klein oben; im Untermenü führt „‹“ zurück zu den Knöpfen
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(32.dp)) {
+                    when {
+                        bearbeiten -> {
+                            Spacer(Modifier.weight(1f))
+                            TextKnopf(stringResource(R.string.tool_done), hell = true) { bearbeiten = false }
+                        }
+                        gewaehlt != null -> RundKnopf(Symbol.ZURUECK, stringResource(R.string.back)) { gewaehlt = null }
+                        else -> TextKnopf(stringResource(R.string.tool_edit)) { bearbeiten = true }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -141,7 +144,7 @@ fun Werkzeugmenue(
                 ) { w ->
                     when (w) {
                         null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Kacheln(kamera, timer, if (bearbeiten) leiste else null) { w ->
+                            Kacheln(kamera, timer, if (bearbeiten) leiste else null, if (bearbeiten) null else zuEinstellungen) { w ->
                                 if (bearbeiten) einstellungen.setzeLeiste(kamera.modus, if (w in leiste) leiste - w else leiste + w)
                                 else gewaehlt = w
                             }
@@ -178,56 +181,66 @@ fun Werkzeugmenue(
     }
 }
 
+/**
+ * Werkzeuge als runde Glasknöpfe Ø 68 mit Beschriftung darunter in Großbuchstaben (iPhone SE 2, Michelle 18:29),
+ * drei Spalten. Der Zustand zeigt sich am Symbol (Blitz mit A, durchgestrichen …). Zuletzt „Einstellungen“ – am iPhone
+ * stehen sie in der Einstellungen-App, LiCam braucht dafür einen eigenen Weg.
+ */
 @Composable
-private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, waehlen: (Werkzeug) -> Unit) {
+private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, zuEinstellungen: (() -> Unit)?, waehlen: (Werkzeug) -> Unit) {
     val werkzeuge = buildList {
         if (kamera.hatBlitz) add(Werkzeug.BLITZ)
-        if (kamera.modus == Modus.FOTO) { add(Werkzeug.TIMER); add(Werkzeug.FORMAT); add(Werkzeug.STILE); add(Werkzeug.NACHT); add(Werkzeug.HDR) }
+        if (kamera.modus == Modus.FOTO) { add(Werkzeug.TIMER) }
         if (kamera.belichtungMax > kamera.belichtungMin) add(Werkzeug.BELICHTUNG)
+        if (kamera.modus == Modus.FOTO) { add(Werkzeug.STILE); add(Werkzeug.FORMAT); add(Werkzeug.NACHT); add(Werkzeug.HDR) }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        werkzeuge.chunked(3).forEach { reihe ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                reihe.forEach { w ->
-                    val (symbol, name, wert) = when (w) {
-                        Werkzeug.BLITZ -> Triple(
-                            when (kamera.blitz) { Blitz.AUTO -> Symbol.BLITZ_AUTO; Blitz.EIN -> Symbol.BLITZ; Blitz.AUS -> Symbol.BLITZ_AUS },
-                            stringResource(R.string.tool_flash),
-                            stringResource(when (kamera.blitz) { Blitz.AUTO -> R.string.flash_auto; Blitz.EIN -> R.string.flash_on; Blitz.AUS -> R.string.flash_off }),
-                        )
-                        Werkzeug.TIMER -> Triple(Symbol.TIMER, stringResource(R.string.tool_timer), if (timer == 0) stringResource(R.string.timer_off) else "$timer s")
-                        Werkzeug.FORMAT -> Triple(Symbol.FORMAT, stringResource(R.string.tool_ratio), kamera.format.text)
-                        Werkzeug.BELICHTUNG -> Triple(Symbol.SONNE, stringResource(R.string.tool_exposure), ev(kamera))
-                        Werkzeug.STILE -> Triple(Symbol.STILE, stringResource(R.string.tool_styles), stringResource(kamera.stil.titel))
-                        Werkzeug.NACHT -> Triple(if (kamera.nachtAuto) Symbol.MOND else Symbol.MOND_AUS, stringResource(R.string.tool_night),
-                            stringResource(if (kamera.nachtAuto) R.string.flash_auto else R.string.flash_off))
-                        Werkzeug.HDR -> Triple(Symbol.HDR, stringResource(R.string.tool_hdr), stringResource(if (kamera.hdr) R.string.flash_on else R.string.flash_off))
-                    }
-                    Box(Modifier.weight(1f)) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .glas(RoundedCornerShape(22.dp))
-                                .clickable { waehlen(w) }
-                                .padding(vertical = 14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            SymbolBild(symbol, groesse = 24.dp)
-                            Spacer(Modifier.height(6.dp))
-                            BasicText(name, style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
-                            BasicText(wert, style = TextStyle(color = Color(0xB3FFFFFF), fontSize = 12.sp))
-                        }
-                        if (inLeiste != null) {
-                            // „–“ = steht über dem Rahmen, „+“ = hinzufügen
-                            val drin = w in inLeiste
+    data class Knopf(val symbol: Symbol, val name: String, val farbe: Color, val tippen: () -> Unit, val werkzeug: Werkzeug?)
+    val knoepfe = werkzeuge.map { w ->
+        when (w) {
+            Werkzeug.BLITZ -> Knopf(
+                when (kamera.blitz) { Blitz.AUTO -> Symbol.BLITZ_AUTO; Blitz.EIN -> Symbol.BLITZ; Blitz.AUS -> Symbol.BLITZ_AUS },
+                stringResource(R.string.tool_flash), if (kamera.blitz != Blitz.AUS) KameraGelb else Color.White, { waehlen(w) }, w,
+            )
+            Werkzeug.TIMER -> Knopf(Symbol.TIMER, stringResource(R.string.tool_timer), if (timer > 0) KameraGelb else Color.White, { waehlen(w) }, w)
+            Werkzeug.FORMAT -> Knopf(Symbol.FORMAT, stringResource(R.string.tool_ratio), Color.White, { waehlen(w) }, w)
+            Werkzeug.BELICHTUNG -> Knopf(Symbol.SONNE, stringResource(R.string.tool_exposure), if (kamera.belichtung != 0) KameraGelb else Color.White, { waehlen(w) }, w)
+            Werkzeug.STILE -> Knopf(Symbol.STILE, stringResource(R.string.tool_styles), if (kamera.stil != io.github.veritasx1.licam.data.Stil.STANDARD) KameraGelb else Color.White, { waehlen(w) }, w)
+            Werkzeug.NACHT -> Knopf(if (kamera.nachtAuto) Symbol.MOND else Symbol.MOND_AUS, stringResource(R.string.tool_night), if (kamera.nachtAktiv) KameraGelb else Color.White, { waehlen(w) }, w)
+            Werkzeug.HDR -> Knopf(Symbol.HDR, stringResource(R.string.tool_hdr), if (kamera.hdr) KameraGelb else Color.White, { waehlen(w) }, w)
+        }
+    } + listOfNotNull(zuEinstellungen?.let { Knopf(Symbol.ZAHNRAD, stringResource(R.string.settings), Color.White, it, null) })
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        knoepfe.chunked(3).forEach { reihe ->
+            Row(Modifier.fillMaxWidth()) {
+                reihe.forEach { k ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box {
                             Box(
                                 Modifier
-                                    .align(Alignment.TopStart)
-                                    .size(22.dp)
-                                    .background(if (drin) Color(0xFF8E8E93) else Color(0xFF34C759), CircleShape),
+                                    .size(68.dp)
+                                    .glas(CircleShape)
+                                    .semantics { contentDescription = k.name }
+                                    .clickable { k.tippen() },
                                 contentAlignment = Alignment.Center,
-                            ) { BasicText(if (drin) "–" else "+", style = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)) }
+                            ) { SymbolBild(k.symbol, groesse = 26.dp, farbe = k.farbe) }
+                            if (inLeiste != null && k.werkzeug != null) {
+                                // „–“ = steht über dem Rahmen, „+“ = hinzufügen
+                                val drin = k.werkzeug in inLeiste
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopStart)
+                                        .size(22.dp)
+                                        .background(if (drin) Color(0xFF8E8E93) else Color(0xFF34C759), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) { BasicText(if (drin) "–" else "+", style = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)) }
+                            }
                         }
+                        Spacer(Modifier.height(6.dp))
+                        BasicText(
+                            k.name.uppercase(),
+                            style = TextStyle(color = Color(0xFFE5E5E5), fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.3.sp),
+                            maxLines = 1,
+                        )
                     }
                 }
                 repeat(3 - reihe.size) { Spacer(Modifier.weight(1f)) }

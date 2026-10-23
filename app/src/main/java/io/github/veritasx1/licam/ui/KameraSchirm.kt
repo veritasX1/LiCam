@@ -62,6 +62,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
@@ -157,7 +158,7 @@ fun KameraSchirm(
     ausloeser.tippen = { ausloesen() }
     ausloeser.halten = { serie ->
         if (kamera.modus == Modus.FOTO) {
-            if (serie) kamera.serieStart() else { z.quickTake = true; kamera.videoStart() }
+            if (serie) kamera.serieStart() else { z.quickTake = true; kamera.quickTakeStart() }
         }
     }
     ausloeser.loslassen = {
@@ -186,7 +187,9 @@ fun KameraSchirm(
         // Sucherrahmen: Foto im gewählten Format, Video 16:9; unter der oberen Leiste, leicht über der Mitte
         val verhaeltnis = if (video) 16f / 9f else kamera.format.hoch
         val rahmenHoehe = (breite * verhaeltnis).coerceAtMost(maxHeight)
-        val oben = ((maxHeight - rahmenHoehe) / 2 - 36.dp).coerceAtLeast(if (verhaeltnis > 1.5f) 0.dp else 96.dp)
+        // Video 16:9 mittig über die ganze Breite, die Bedienung liegt als Glas über dem Bild (iPhone, Michelle 18:30)
+        val oben = if (video) (maxHeight - rahmenHoehe) / 2
+        else ((maxHeight - rahmenHoehe) / 2 - 36.dp).coerceAtLeast(if (verhaeltnis > 1.5f) 0.dp else 96.dp)
             .coerceAtMost(maxHeight - rahmenHoehe)
         Box(
             Modifier
@@ -294,15 +297,22 @@ fun KameraSchirm(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .height(36.dp),
         ) {
-            if (videoLaeuft) {
+            if (kamera.modus == Modus.PANO) {
+                // Pano: oben nichts (iPhone, Michelle 18:32)
+            } else if (videoLaeuft) {
                 Laufzeit(kamera.dauerMs, kamera.pausiert, Modifier.align(Alignment.Center))
             } else {
                 if (kamera.modus.video) {
                     // Videoformat oben links antippen (H-Video); hier wechselt ein Tipp durch die Auflösungen
+                    // „HD ᴿᴱˢ · 30 ᶠᴾˢ“ wie am iPhone: Einheiten klein und hochgestellt
+                    val klein = androidx.compose.ui.text.SpanStyle(fontSize = 8.sp, baselineShift = androidx.compose.ui.text.style.BaselineShift.Superscript)
                     BasicText(
-                        einstellungen.videoQualitaet.text + " · " + when (kamera.modus) {
-                            Modus.ZEITLUPE -> kamera.zeitlupeFps
-                            else -> 30
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            append(when (einstellungen.videoQualitaet) { VideoQualitaet.HD -> "720"; VideoQualitaet.FHD -> "HD"; VideoQualitaet.UHD -> "4K" })
+                            withStyle(klein) { append(" RES") }
+                            append("  ·  ")
+                            append((if (kamera.modus == Modus.ZEITLUPE) kamera.zeitlupeFps else 30).toString())
+                            withStyle(klein) { append(" FPS") }
                         },
                         Modifier
                             .align(Alignment.CenterStart)
@@ -421,7 +431,7 @@ fun KameraSchirm(
                 if (videoLaeuft && !z.quickTake) {
                     Knopf(Symbol.PAUSE, stringResource(if (kamera.pausiert) R.string.record_resume else R.string.record_pause),
                         Modifier.align(Alignment.CenterStart).size(44.dp).glas(CircleShape)) { kamera.pauseUmschalten() }
-                } else {
+                } else if (!(aufnahmeLaeuft && kamera.modus == Modus.PANO)) {
                     Miniatur(kamera, Modifier.align(Alignment.CenterStart), zurAnsicht)
                 }
                 Ausloeser(kamera, z, Modifier.align(Alignment.Center), ::ausloesen)
@@ -436,7 +446,7 @@ fun KameraSchirm(
                             .clickable { kamera.foto() },
                         contentAlignment = Alignment.Center,
                     ) { Box(Modifier.size(30.dp).background(Color.White, CircleShape)) }
-                } else {
+                } else if (kamera.modus != Modus.PANO) {
                     Knopf(Symbol.WECHSELN, stringResource(R.string.switch_camera),
                         Modifier.align(Alignment.CenterEnd).size(44.dp).glas(CircleShape), groesse = 24.dp) { kamera.wechseln() }
                 }
@@ -603,7 +613,7 @@ private fun Ausloeser(kamera: Kamera, z: Zustand, modifier: Modifier, ausloesen:
                                 gehalten = true
                                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 z.quickTake = true
-                                kamera.videoStart()
+                                kamera.quickTakeStart()
                             }
                             if (gehalten) {
                                 versatz = bewegt.coerceIn(0f, 90.dp.toPx())
@@ -980,8 +990,9 @@ private fun PanoFuehrung(kamera: Kamera) {
                 drawPath(p, if (laeuft) KameraGelb else Color.White)
             }
         }
-        BasicText(
-            stringResource(if (laeuft && kotlin.math.abs(kippen) > 0.06f) R.string.pano_line else R.string.pano_hint),
+        // Hinweis nur vor dem Start; während der Aufnahme nur bei zu starkem Kippen (iPhone zeigt dann nur Streifen und Stopp)
+        if (!laeuft || kotlin.math.abs(kippen) > 0.06f) BasicText(
+            stringResource(if (laeuft) R.string.pano_line else R.string.pano_hint),
             Modifier.align(Alignment.Center).offset(y = -(bandHoehe / 2 + 28.dp)).padding(horizontal = 24.dp),
             style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
         )

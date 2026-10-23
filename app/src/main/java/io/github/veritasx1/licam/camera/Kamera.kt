@@ -584,6 +584,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                     nimmtAuf = false
                     pausiert = false
                     aufnahme = null
+                    if (mitVideo) { mitVideo = false; if (modus == Modus.FOTO) binden() }
                     if (ereignis.hasError() && ereignis.error != VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA) {
                         Log.w(TAG, "Video: Fehler ${ereignis.error}", ereignis.cause)
                     }
@@ -691,6 +692,19 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (pausiert) r.resume() else r.pause()
     }
 
+    /** Fotomodus: Videoaufnahme für QuickTake vorübergehend mit gebunden. */
+    private var mitVideo = false
+
+    /** QuickTake (Foto gedrückt halten): Video zuschalten und gleich aufnehmen; danach wieder in voller Fotoauflösung. */
+    fun quickTakeStart() {
+        if (nimmtAuf) return
+        if (video == null) {
+            mitVideo = true
+            binden()
+        }
+        videoStart()
+    }
+
     /** Nach geänderten Einstellungen (Videoqualität, QR) neu verbinden. */
     fun neuBinden() {
         if (!nimmtAuf) binden()
@@ -792,13 +806,15 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         val cam = try {
             // Zeitraffer: nur Sucher und Analyse, damit die Kamera die volle Videoauflösung liefern kann
             if (modus == Modus.ZEITRAFFER || modus == Modus.PANO) p.bindToLifecycle(owner, selektor, gruppe(preview, null, null, analyse))
-            else p.bindToLifecycle(owner, selektor, gruppe(preview, capture, videoCapture, analyse))
+            // Fotomodus ohne Videoaufnahme: mit ihr begrenzt der Kameratreiber das JPEG auf Videogröße (Michelle 0.6.1:
+            // 3264 × 2448 statt 4080 × 3072). QuickTake schaltet sie erst beim Gedrückthalten zu (mitVideo)
+            else p.bindToLifecycle(owner, selektor, gruppe(preview, capture, if (video || mitVideo) videoCapture else null, analyse))
         } catch (e: IllegalArgumentException) {
             // Das Gerät schafft nicht alle Ströme zugleich: ohne QR-Analyse
             Log.i(TAG, "Ohne QR-Analyse gebunden: ${e.message}")
             p.unbindAll()
             try {
-                p.bindToLifecycle(owner, selektor, gruppe(preview, capture, videoCapture, null))
+                p.bindToLifecycle(owner, selektor, gruppe(preview, capture, if (video || mitVideo) videoCapture else null, null))
             } catch (e2: IllegalArgumentException) {
                 p.unbindAll()
                 p.bindToLifecycle(owner, selektor, gruppe(preview, capture, null, null))
@@ -807,7 +823,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         camera = cam
         foto = if (modus == Modus.ZEITRAFFER || modus == Modus.PANO) null else capture
         panoKamera = cam
-        this.video = videoCapture
+        this.video = if (video || mitVideo) videoCapture else null
         this.analyse = analyse
         hatBlitz = cam.cameraInfo.hasFlashUnit()
         cam.cameraInfo.zoomState.value?.let {

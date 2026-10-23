@@ -342,6 +342,48 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
 
     @Volatile private var zeitraffer: ZeitrafferAufnahme? = null
 
+    // ---------- Panorama (K10) ----------
+    @Volatile var pano: PanoAufnahme? = null
+        private set
+    var panoRechts by mutableStateOf(true)
+    private var panoKamera: Camera? = null
+
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    fun panoStart() {
+        if (pano != null || verarbeitet) return
+        val cam = panoKamera ?: return
+        // Brennweite in Pixeln der langen Seite des Analysebilds: Brennweite / Sensorbreite × Bildbreite
+        val breitePx = analyse?.resolutionInfo?.resolution?.width ?: 1920
+        val fPx = runCatching {
+            val c = androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
+            val f = c.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)!!.min()
+            val sensor = c.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)!!
+            f / sensor.width * breitePx
+        }.getOrDefault(breitePx * 0.8f)
+        pano = PanoAufnahme(context, fPx, panoRechts).also { it.starten() }
+        nimmtAuf = true
+        rueckmeldung()
+    }
+
+    fun panoStopp() {
+        val p = pano ?: return
+        nimmtAuf = false
+        verarbeitet = true
+        analyseArbeiter.execute {
+            pano = null
+            val bild = runCatching { p.beenden() }.getOrNull()
+            if (bild != null) {
+                val resolver = context.contentResolver
+                resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, Ablage.fotoWerte())?.let { uri ->
+                    resolver.openOutputStream(uri)?.use { bild.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                }
+                bild.recycle()
+            }
+            ladeLetzte()
+            haupt.execute { verarbeitet = false }
+        }
+    }
+
     private fun zeitrafferStart() {
         val datei = java.io.File(context.cacheDir, "zeitraffer_${System.currentTimeMillis()}.mp4")
         zeitraffer = ZeitrafferAufnahme(datei)
@@ -568,7 +610,23 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             // Zeitlupe: höchste Bildrate, die das Gerät in einer normalen Sitzung anbietet (K10)
             if (modus == Modus.ZEITLUPE && zeitlupeFps >= 60) setTargetFrameRate(android.util.Range(zeitlupeFps, zeitlupeFps))
         }.build()
-        val analyse = if (modus == Modus.ZEITRAFFER) {
+        val analyse = if (modus == Modus.PANO) {
+            // Panorama: Analysebilder 4:3, groß genug für ein scharfes Ergebnis (PanoAufnahme)
+            ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+                        .setResolutionStrategy(
+                            androidx.camera.core.resolutionselector.ResolutionStrategy(
+                                android.util.Size(1920, 1440), androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                            ),
+                        )
+                        .build(),
+                )
+                .build().also { it.setAnalyzer(analyseArbeiter) { bild -> bild.use { pano?.bild(it) } } }
+        } else if (modus == Modus.ZEITRAFFER) {
             // Zeitraffer schreibt Bilder der Analyse selbst (ZeitrafferAufnahme) – kein Video-Encoder der Kamera
             // in der eingestellten Videoqualität (Michelle 0.4.2: die Analyse lieferte ab Werk nur 960 × 540)
             val groesse = when (einstellungen.videoQualitaet) {
@@ -602,7 +660,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         p.unbindAll()
         val cam = try {
             // Zeitraffer: nur Sucher und Analyse, damit die Kamera die volle Videoauflösung liefern kann
-            if (modus == Modus.ZEITRAFFER) p.bindToLifecycle(owner, selektor, gruppe(preview, null, null, analyse))
+            if (modus == Modus.ZEITRAFFER || modus == Modus.PANO) p.bindToLifecycle(owner, selektor, gruppe(preview, null, null, analyse))
             else p.bindToLifecycle(owner, selektor, gruppe(preview, capture, videoCapture, analyse))
         } catch (e: IllegalArgumentException) {
             // Das Gerät schafft nicht alle Ströme zugleich: ohne QR-Analyse
@@ -616,7 +674,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             }
         }
         camera = cam
-        foto = if (modus == Modus.ZEITRAFFER) null else capture
+        foto = if (modus == Modus.ZEITRAFFER || modus == Modus.PANO) null else capture
+        panoKamera = cam
         this.video = videoCapture
         this.analyse = analyse
         hatBlitz = cam.cameraInfo.hasFlashUnit()

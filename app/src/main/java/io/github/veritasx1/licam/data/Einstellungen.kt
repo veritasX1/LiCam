@@ -12,6 +12,7 @@ enum class Modus(val video: Boolean, val titel: Int) {
     ZEITLUPE(true, io.github.veritasx1.licam.R.string.mode_slomo),
     VIDEO(true, io.github.veritasx1.licam.R.string.mode_video),
     FOTO(false, io.github.veritasx1.licam.R.string.mode_photo),
+    PANO(false, io.github.veritasx1.licam.R.string.mode_pano),
 }
 
 /** Blitz wie iOS: Automatisch → Ein → Aus (H-Werkz). */

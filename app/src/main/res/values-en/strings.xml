@@ -2,6 +2,9 @@
 <resources>
     <string name="mode_photo">Photo</string>
     <string name="mode_video">Video</string>
+    <string name="mode_pano">Pano</string>
+    <string name="pano_hint">Move continuously in the direction of the arrow.</string>
+    <string name="pano_line">Keep the arrow on the center line.</string>
     <string name="mode_slomo">Slo-Mo</string>
     <string name="mode_timelapse">Time-Lapse</string>
     <string name="processing">Saving …</string>

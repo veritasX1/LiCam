@@ -3,6 +3,9 @@
     <string name="app_name">LiCam</string>
     <string name="mode_photo">Foto</string>
     <string name="mode_video">Video</string>
+    <string name="mode_pano">Pano</string>
+    <string name="pano_hint">Bewege das Gerät gleichmäßig in Pfeilrichtung.</string>
+    <string name="pano_line">Auf der Mittellinie bleiben.</string>
     <string name="mode_slomo">Slo-Mo</string>
     <string name="mode_timelapse">Zeitraffer</string>
     <string name="processing">Wird gesichert …</string>

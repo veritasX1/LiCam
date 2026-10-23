@@ -142,6 +142,7 @@ fun KameraSchirm(
         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         when {
             kamera.modus.video -> if (kamera.nimmtAuf) kamera.videoStopp() else kamera.videoStart()
+            kamera.modus == Modus.PANO -> if (kamera.pano != null) kamera.panoStopp() else kamera.panoStart()
             z.quickTake -> { kamera.videoStopp(); z.quickTake = false; z.quickTakeGesperrt = false }
             z.countdown > 0 -> { timerJob?.cancel(); z.countdown = 0 }
             z.timer > 0 -> timerJob = scope.launch {
@@ -263,6 +264,7 @@ fun KameraSchirm(
             if (einstellungen.wasserwaage) Wasserwaage()
             z.fokus?.let { Fokusrahmen(it, z.fokusZeit, kamera, onAus = { if (!kamera.gesperrt) z.fokus = null }) }
             AusloeseBlitz(kamera.ausloeseZaehler)
+            if (kamera.modus == Modus.PANO) PanoFuehrung(kamera)
             if (z.countdown > 0) {
                 BasicText(
                     z.countdown.toString(),
@@ -731,7 +733,11 @@ private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
     ) {
         // Drehrad: Video liegt links von Foto
         // Ab Werk „Video“ und „Foto“ (iOS 26); in Zeitraffer/Slo-Mo steht der Modus neben „Video“
-        val segmente = if (kamera.modus == Modus.FOTO || kamera.modus == Modus.VIDEO) listOf(Modus.VIDEO, Modus.FOTO) else listOf(kamera.modus, Modus.VIDEO)
+        val segmente = when (kamera.modus) {
+            Modus.FOTO, Modus.VIDEO -> listOf(Modus.VIDEO, Modus.FOTO)
+            Modus.PANO -> listOf(Modus.FOTO, Modus.PANO)
+            else -> listOf(kamera.modus, Modus.VIDEO)
+        }
         for (m in segmente) {
             val gewaehlt = kamera.modus == m
             Box(
@@ -873,5 +879,68 @@ private fun QrKapsel(text: String) {
                 style = TextStyle(color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center),
             )
         }
+    }
+}
+
+/**
+ * Panorama-Führung (H-Pano): Mittellinie mit Pfeil; vor dem Start dreht ein Tipp auf den Pfeil die Richtung um. Während
+ * der Aufnahme wächst das Panorama als Band auf der Linie, der Pfeil zeigt das Kippen, ein Hinweis mahnt die Linie an.
+ */
+@Composable
+private fun PanoFuehrung(kamera: Kamera) {
+    var vorschau by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var anteil by remember { mutableFloatStateOf(0f) }
+    var kippen by remember { mutableFloatStateOf(0f) }
+    val laeuft = kamera.nimmtAuf
+    LaunchedEffect(laeuft) {
+        if (!laeuft) { vorschau = null; anteil = 0f; kippen = 0f; return@LaunchedEffect }
+        while (true) {
+            val p = kamera.pano ?: break
+            vorschau = p.vorschau
+            anteil = p.fertigAnteil
+            kippen = p.abweichung
+            if (p.voll) { kamera.panoStopp(); break }
+            delay(80)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val bandHoehe = 64.dp
+        val mitteY = maxHeight / 2
+        Box(Modifier.offset(y = mitteY).fillMaxWidth().height(1.dp).background(Color(0x99FFFFFF)))
+        // Band mit dem bisherigen Panorama
+        Box(
+            Modifier
+                .offset(x = 16.dp, y = mitteY - bandHoehe / 2)
+                .width(maxWidth - 32.dp)
+                .height(bandHoehe)
+                .border(1.dp, Color(0x99FFFFFF)),
+            contentAlignment = if (kamera.panoRechts) Alignment.CenterStart else Alignment.CenterEnd,
+        ) {
+            vorschau?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillHeight, alignment = if (kamera.panoRechts) Alignment.CenterStart else Alignment.CenterEnd) }
+        }
+        // Pfeil an der Spitze des Bands, nach dem Kippen versetzt
+        val spitze = (maxWidth - 32.dp) * anteil.coerceIn(0f, 1f)
+        val pfeilX = if (kamera.panoRechts) 16.dp + spitze else maxWidth - 16.dp - spitze - 28.dp
+        Box(
+            Modifier
+                .offset(x = pfeilX.coerceIn(0.dp, maxWidth - 28.dp), y = mitteY - 14.dp + (kippen * 400).dp.coerceIn(-60.dp, 60.dp))
+                .size(28.dp)
+                .clickable(enabled = !laeuft) { kamera.panoRechts = !kamera.panoRechts },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val p = androidx.compose.ui.graphics.Path().apply {
+                    if (kamera.panoRechts) { moveTo(4f, 4f); lineTo(size.width - 4f, size.height / 2); lineTo(4f, size.height - 4f) }
+                    else { moveTo(size.width - 4f, 4f); lineTo(4f, size.height / 2); lineTo(size.width - 4f, size.height - 4f) }
+                    close()
+                }
+                drawPath(p, if (laeuft) KameraGelb else Color.White)
+            }
+        }
+        BasicText(
+            stringResource(if (laeuft && kotlin.math.abs(kippen) > 0.06f) R.string.pano_line else R.string.pano_hint),
+            Modifier.align(Alignment.Center).offset(y = -(bandHoehe / 2 + 28.dp)).padding(horizontal = 24.dp),
+            style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+        )
     }
 }

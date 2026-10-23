@@ -155,21 +155,26 @@ class LiveGlas {
                 for (int i = 0; i < 12; i++) {
                     if (float(i) >= anzahl) break;
                     float4 R = rects[i];
+                    // Ausschnitt: nur Bildpunkte im Randband der Fläche kosten Rechnung (Michelle 0.8.10: offenes
+                    // Werkzeugmenü 87 % zu spät, weil jeder Punkt der Vorschau alle Flächen durchrechnete)
+                    if (xy.x < R.x || xy.y < R.y || xy.x > R.z || xy.y > R.w) continue;
                     float2 h = (R.zw - R.xy) * 0.5;
                     float2 p = xy - (R.xy + h);
+                    float b = min(band, min(h.x, h.y));
+                    float2 innen = h - abs(p);
+                    // weiter als das Band vom Rand: unverändert (Ecken: Abstand zum Rundbogen ist größer als zur Seite)
+                    if (min(innen.x, innen.y) >= b) return inhalt.eval(xy);
                     float r = min(radien[i], min(h.x, h.y));
                     float d = kasten(p, h, r);
-                    if (d < 0.0) {
-                        float b = min(band, min(h.x, h.y));
-                        float t = clamp(-d / b, 0.0, 1.0);
-                        float2 g = float2(
-                            kasten(p + float2(1.0, 0.0), h, r) - kasten(p - float2(1.0, 0.0), h, r),
-                            kasten(p + float2(0.0, 1.0), h, r) - kasten(p - float2(0.0, 1.0), h, r));
-                        float2 n = g / max(length(g), 1e-4);
-                        float k = (1.0 - t) * (1.0 - t);
-                        // Rand holt von innen: weiter innen abtasten, am äußersten Rand am stärksten
-                        return inhalt.eval(xy - n * staerke * k);
-                    }
+                    if (d >= 0.0) continue;
+                    float t = clamp(-d / b, 0.0, 1.0);
+                    float2 g = float2(
+                        kasten(p + float2(1.0, 0.0), h, r) - kasten(p - float2(1.0, 0.0), h, r),
+                        kasten(p + float2(0.0, 1.0), h, r) - kasten(p - float2(0.0, 1.0), h, r));
+                    float2 n = g / max(length(g), 1e-4);
+                    float k = (1.0 - t) * (1.0 - t);
+                    // Rand holt von innen: weiter innen abtasten, am äußersten Rand am stärksten
+                    return inhalt.eval(xy - n * staerke * k);
                 }
                 return inhalt.eval(xy);
             }

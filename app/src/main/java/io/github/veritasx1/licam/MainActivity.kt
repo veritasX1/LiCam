@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
 
     private fun kameraStarten() {
         if (kamera != null) return
+        io.github.veritasx1.licam.camera.Messschalter.lesen(intent)
         kamera = Kamera(this, this, einstellungen).also { it.starten() }
     }
 

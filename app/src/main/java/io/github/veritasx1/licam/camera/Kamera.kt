@@ -730,13 +730,26 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         val aufloesung = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
             .build()
-        val preview = Preview.Builder().setResolutionSelector(aufloesung).build().also { it.surfaceProvider = vorschau.surfaceProvider }
+        val sucherAufloesung = Messschalter.sucherBreite.takeIf { it > 0 }?.let { b ->
+            val h = if (verhaeltnis == AspectRatio.RATIO_16_9) b * 9 / 16 else b * 3 / 4
+            ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+                .setResolutionStrategy(
+                    androidx.camera.core.resolutionselector.ResolutionStrategy(
+                        android.util.Size(b, h), androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                    ),
+                )
+                .build()
+        } ?: aufloesung
+        val preview = Preview.Builder().setResolutionSelector(sucherAufloesung).apply {
+            Messschalter.bildrate.takeIf { it > 0 }?.let { setTargetFrameRate(android.util.Range(it, it)) }
+        }.build().also { it.surfaceProvider = vorschau.surfaceProvider }
         // Fotos in der höchsten Auflösung des Seitenverhältnisses (Michelle 0.6.0: 8 statt 12,5 MP am g84)
         val fotoAufloesung = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
             .setResolutionStrategy(androidx.camera.core.resolutionselector.ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
             // Hohe Sensorauflösungen (z. B. 4080 × 3072) gibt CameraX nur frei, wenn sie vor der Bildrate stehen dürfen
-            .setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
+            .apply { if (Messschalter.hochaufloesend) setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE) }
             .build()
         val capture = ImageCapture.Builder()
             // Während QuickTake das Foto (Standbild) in normaler Größe, sonst drückt es die Videogröße (Michelle 0.7.2:
@@ -744,7 +757,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             .setResolutionSelector(if (mitVideo) aufloesung else fotoAufloesung)
             // „Schnellere Aufnahmen priorisieren“ ist bei iOS ab Werk an; Zero Shutter Lag, wo das Gerät es kann
             .setCaptureMode(
-                if (runCatching { p.getCameraInfo(selektor).isZslSupported }.getOrDefault(false)) ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
+                if (Messschalter.zsl && runCatching { p.getCameraInfo(selektor).isZslSupported }.getOrDefault(false)) ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
                 else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
             )
             .setFlashMode(blitzModus())
@@ -839,7 +852,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         this.analyse = analyse
         hatBlitz = cam.cameraInfo.hasFlashUnit()
         Log.i(TAG, "Gebunden: $modus${if (mitVideo) " + QuickTake" else ""}, Foto ${foto?.resolutionInfo?.resolution}, " +
-            "Video ${this.video?.resolutionInfo?.resolution}, Sucher ${preview.resolutionInfo?.resolution}, Analyse ${analyse?.resolutionInfo?.resolution}")
+            "Video ${this.video?.resolutionInfo?.resolution}, Sucher ${preview.resolutionInfo?.resolution}, Analyse ${analyse?.resolutionInfo?.resolution}, " +
+            "ZSL ${capture.captureMode == ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG}, Bildrate ${preview.targetFrameRate}, $Messschalter")
         cam.cameraInfo.zoomState.value?.let {
             zoomMin = it.minZoomRatio
             zoomMax = it.maxZoomRatio

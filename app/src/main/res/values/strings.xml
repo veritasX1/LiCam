@@ -76,4 +76,6 @@
     <string name="permission_button">Erlauben</string>
     <string name="permission_settings">In den Einstellungen erlauben</string>
     <string name="saved_failed">Aufnahme konnte nicht gesichert werden</string>
+    <string name="slowmo_fallback">Die Zeitlupe ließ sich nicht umrechnen, das Video ist in normaler Geschwindigkeit gesichert.</string>
+    <string name="timelapse_fallback">Der Zeitraffer ließ sich nicht umrechnen, das Video ist in normaler Geschwindigkeit gesichert.</string>
 </resources>

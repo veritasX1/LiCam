@@ -395,13 +395,65 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         if (ereignis.hasError() && ereignis.error != VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA || !roh.exists()) {
                             roh.delete()
                         } else {
-                            val tempo = if (art == Modus.ZEITRAFFER) maxOf(15f, dauerMs / 1000f / 30f) else 30f / zeitlupeFps.coerceAtLeast(60)
-                            umrechnen(roh, tempo)
+                            if (art == Modus.ZEITRAFFER) umrechnen(roh, maxOf(15f, dauerMs / 1000f / 30f))
+                            else zeitlupe(roh, zeitlupeFps.coerceAtLeast(60) / 30f)
                         }
                     }
                     else -> Unit
                 }
             }
+    }
+
+    /**
+     * Slo-Mo ohne Umkodieren (Michelle 0.4.0: der Transformer fand keinen freien Decoder, solange die Kamera ihre
+     * Encoder hält): dieselben Bilder, nur die Zeitstempel um [dehnung] gestreckt – 60 Bilder/s laufen dann mit 30.
+     */
+    private fun zeitlupe(roh: java.io.File, dehnung: Float) {
+        verarbeitet = true
+        arbeiter.execute {
+            val aus = java.io.File(context.cacheDir, "zeitlupe_${System.currentTimeMillis()}.mp4")
+            val ok = runCatching { zeitstempelStrecken(roh, aus, dehnung) }.onFailure { Log.w(TAG, "Slo-Mo nicht umgeschrieben", it) }.isSuccess
+            speichereVideo(if (ok) aus else roh)
+            if (!ok) haupt.execute { fehler = context.getString(io.github.veritasx1.licam.R.string.slowmo_fallback) }
+            roh.delete()
+            aus.delete()
+            ladeLetzte()
+            haupt.execute { verarbeitet = false }
+        }
+    }
+
+    private fun zeitstempelStrecken(roh: java.io.File, aus: java.io.File, dehnung: Float) {
+        val extractor = android.media.MediaExtractor()
+        extractor.setDataSource(roh.absolutePath)
+        val spur = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+        extractor.selectTrack(spur)
+        val format = extractor.getTrackFormat(spur)
+        val drehung = android.media.MediaMetadataRetriever().use { m ->
+            m.setDataSource(roh.absolutePath)
+            m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        }
+        val muxer = android.media.MediaMuxer(aus.absolutePath, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            muxer.setOrientationHint(drehung)
+            val ziel = muxer.addTrack(format)
+            muxer.start()
+            val groesse = if (format.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) format.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE) else 4 shl 20
+            val puffer = java.nio.ByteBuffer.allocate(groesse)
+            val info = android.media.MediaCodec.BufferInfo()
+            while (true) {
+                info.size = extractor.readSampleData(puffer, 0)
+                if (info.size < 0) break
+                info.offset = 0
+                info.presentationTimeUs = (extractor.sampleTime * dehnung).toLong()
+                info.flags = if (extractor.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                muxer.writeSampleData(ziel, puffer, info)
+                extractor.advance()
+            }
+            muxer.stop()
+        } finally {
+            muxer.release()
+            extractor.release()
+        }
     }
 
     /** Tempo ändern (media3): Zeitraffer schneller und auf 30 Bilder/s ausgedünnt, Zeitlupe langsamer. */
@@ -422,7 +474,9 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             .build()
         val fertig = { ok: Boolean ->
             arbeiter.execute {
-                if (ok) speichereVideo(aus)
+                // Nie eine Aufnahme verlieren: misslingt das Umrechnen, kommt das Original in die Mediathek
+                speichereVideo(if (ok) aus else roh)
+                if (!ok) haupt.execute { fehler = context.getString(io.github.veritasx1.licam.R.string.timelapse_fallback) }
                 roh.delete()
                 aus.delete()
                 ladeLetzte()

@@ -75,4 +75,6 @@
     <string name="permission_button">Allow</string>
     <string name="permission_settings">Allow in Settings</string>
     <string name="saved_failed">The capture could not be saved</string>
+    <string name="slowmo_fallback">The slow motion could not be converted; the video was saved at normal speed.</string>
+    <string name="timelapse_fallback">The time-lapse could not be converted; the video was saved at normal speed.</string>
 </resources>

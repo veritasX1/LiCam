@@ -357,6 +357,22 @@ fun KameraSchirm(
             }
         }
 
+        // Hinweis (z. B. Umrechnen misslungen, Original gesichert), verschwindet nach 5 s
+        kamera.fehler?.let { text ->
+            BasicText(
+                text,
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+                    .glas(RoundedCornerShape(18.dp))
+                    .clickable { kamera.fehler = null }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                style = TextStyle(color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center),
+            )
+            LaunchedEffect(text) { delay(5000); if (kamera.fehler == text) kamera.fehler = null }
+        }
+
         // ---------- unten ----------
         Column(
             Modifier

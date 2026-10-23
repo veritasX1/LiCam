@@ -1,0 +1,113 @@
+package io.github.veritasx1.licam.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Eigene Linienzeichnungen im Stil der SF Symbols (nichts von Apple übernommen), auf ein 24er-Raster gezeichnet. */
+enum class Symbol { BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN }
+
+@Composable
+fun SymbolBild(symbol: Symbol, modifier: Modifier = Modifier, groesse: Dp = 22.dp, farbe: Color = Color.White) {
+    Canvas(modifier.size(groesse)) { zeichne(symbol, farbe) }
+}
+
+fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
+    val e = size.minDimension / 24f
+    fun p(x: Float, y: Float) = Offset(x * e, y * e)
+    val strich = Stroke(width = 1.8f * e, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    fun pfad(vararg punkte: Pair<Float, Float>, zu: Boolean = false) = Path().apply {
+        punkte.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x * e, y * e) else lineTo(x * e, y * e) }
+        if (zu) close()
+    }
+    when (symbol) {
+        Symbol.BLITZ, Symbol.BLITZ_AUS, Symbol.BLITZ_AUTO -> {
+            val blitz = pfad(13.5f to 2f, 5f to 13.5f, 11f to 13.5f, 10f to 22f, 19f to 10f, 13f to 10f, zu = true)
+            if (symbol == Symbol.BLITZ) drawPath(blitz, farbe, style = Fill) else drawPath(blitz, farbe, style = strich)
+            if (symbol == Symbol.BLITZ_AUS) drawLine(farbe, p(4f, 3f), p(20f, 21f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+        }
+        Symbol.MEHR -> for (r in 0..1) for (c in 0..2) drawCircle(farbe, 1.6f * e, p(6f + 6f * c, 9f + 6f * r))
+        Symbol.WECHSELN -> {
+            drawArc(farbe, 200f, 140f, false, p(4f, 4f), Size(16f * e, 16f * e), style = strich)
+            drawArc(farbe, 20f, 140f, false, p(4f, 4f), Size(16f * e, 16f * e), style = strich)
+            drawPath(pfad(17.5f to 3.5f, 19.5f to 7.5f, 15.2f to 8.2f), farbe, style = strich)
+            drawPath(pfad(6.5f to 20.5f, 4.5f to 16.5f, 8.8f to 15.8f), farbe, style = strich)
+        }
+        Symbol.SCHLOSS -> {
+            drawRoundRect(farbe, p(5f, 11f), Size(14f * e, 10f * e), CornerRadius(2.5f * e), style = Fill)
+            drawArc(farbe, 180f, 180f, false, p(8f, 4f), Size(8f * e, 10f * e), style = strich)
+            drawLine(farbe, p(8f, 9f), p(8f, 11f), strokeWidth = 1.8f * e)
+            drawLine(farbe, p(16f, 9f), p(16f, 11f), strokeWidth = 1.8f * e)
+        }
+        Symbol.TIMER -> {
+            drawCircle(farbe, 8.5f * e, p(12f, 13f), style = strich)
+            drawLine(farbe, p(12f, 13f), p(12f, 8.5f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+            drawLine(farbe, p(10f, 2.5f), p(14f, 2.5f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+        }
+        Symbol.FORMAT -> {
+            drawRoundRect(farbe, p(4f, 6f), Size(16f * e, 12f * e), CornerRadius(2f * e), style = strich)
+            drawPath(pfad(7f to 11f, 7f to 9f, 9f to 9f), farbe, style = strich)
+            drawPath(pfad(17f to 13f, 17f to 15f, 15f to 15f), farbe, style = strich)
+        }
+        Symbol.SONNE -> {
+            drawCircle(farbe, 4f * e, p(12f, 12f), style = Fill)
+            for (i in 0 until 8) {
+                val w = Math.toRadians(i * 45.0)
+                drawLine(farbe, p(12f + 6.5f * cos(w).toFloat(), 12f + 6.5f * sin(w).toFloat()),
+                    p(12f + 9f * cos(w).toFloat(), 12f + 9f * sin(w).toFloat()), strokeWidth = 1.6f * e, cap = StrokeCap.Round)
+            }
+        }
+        Symbol.ZAHNRAD -> {
+            drawCircle(farbe, 6.5f * e, p(12f, 12f), style = strich)
+            drawCircle(farbe, 2.5f * e, p(12f, 12f), style = strich)
+            for (i in 0 until 8) rotate(i * 45f, p(12f, 12f)) {
+                drawLine(farbe, p(12f, 2.5f), p(12f, 5.5f), strokeWidth = 2.6f * e, cap = StrokeCap.Round)
+            }
+        }
+        Symbol.QR -> {
+            for ((x, y) in listOf(3f to 3f, 14f to 3f, 3f to 14f)) {
+                drawRoundRect(farbe, p(x, y), Size(7f * e, 7f * e), CornerRadius(1.2f * e), style = strich)
+                drawRect(farbe, p(x + 2.5f, y + 2.5f), Size(2f * e, 2f * e))
+            }
+            drawRect(farbe, p(14f, 14f), Size(2.5f * e, 2.5f * e))
+            drawRect(farbe, p(18.5f, 18.5f), Size(2.5f * e, 2.5f * e))
+            drawRect(farbe, p(14f, 18.5f), Size(2.5f * e, 2.5f * e))
+        }
+        Symbol.PAUSE -> {
+            drawRoundRect(farbe, p(6f, 5f), Size(4f * e, 14f * e), CornerRadius(1f * e))
+            drawRoundRect(farbe, p(14f, 5f), Size(4f * e, 14f * e), CornerRadius(1f * e))
+        }
+        Symbol.TEILEN -> {
+            drawPath(pfad(8f to 9f, 5f to 9f, 5f to 21f, 19f to 21f, 19f to 9f, 16f to 9f), farbe, style = strich)
+            drawLine(farbe, p(12f, 2.5f), p(12f, 14f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+            drawPath(pfad(8.5f to 6f, 12f to 2.5f, 15.5f to 6f), farbe, style = strich)
+        }
+        Symbol.PAPIERKORB -> {
+            drawLine(farbe, p(4f, 6f), p(20f, 6f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+            drawPath(pfad(9f to 6f, 9.5f to 3.5f, 14.5f to 3.5f, 15f to 6f), farbe, style = strich)
+            drawPath(pfad(6f to 6f, 7f to 21f, 17f to 21f, 18f to 6f), farbe, style = strich)
+        }
+        Symbol.ZURUECK -> drawPath(pfad(15f to 4f, 7f to 12f, 15f to 20f), farbe, style = Stroke(2.4f * e, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        Symbol.SCHLIESSEN -> {
+            drawLine(farbe, p(6f, 6f), p(18f, 18f), strokeWidth = 2.2f * e, cap = StrokeCap.Round)
+            drawLine(farbe, p(18f, 6f), p(6f, 18f), strokeWidth = 2.2f * e, cap = StrokeCap.Round)
+        }
+        Symbol.HAKEN -> drawPath(pfad(5f to 12.5f, 10f to 17.5f, 19f to 6.5f), farbe, style = Stroke(2.4f * e, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}

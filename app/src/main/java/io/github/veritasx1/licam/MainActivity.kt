@@ -1,0 +1,191 @@
+package io.github.veritasx1.licam
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import io.github.veritasx1.licam.camera.Kamera
+import io.github.veritasx1.licam.data.Einstellungen
+import io.github.veritasx1.licam.ui.AnsichtSchirm
+import io.github.veritasx1.licam.ui.AusloeserSignal
+import io.github.veritasx1.licam.ui.EinstellungenSchirm
+import io.github.veritasx1.licam.ui.KameraSchirm
+
+/** Ein Fenster, drei Bildschirme: Kamera, Einstellungen, Ansicht der Aufnahmen. */
+class MainActivity : ComponentActivity() {
+    private enum class Schirm { KAMERA, EINSTELLUNGEN, ANSICHT }
+
+    private lateinit var einstellungen: Einstellungen
+    private var kamera by mutableStateOf<Kamera?>(null)
+    private val ausloeser = AusloeserSignal()
+    private var schirm by mutableStateOf(Schirm.KAMERA)
+    private var erlaubt by mutableStateOf(false)
+    private var abgelehnt by mutableStateOf(false)
+
+    private val rechte = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { ergebnis ->
+        erlaubt = ergebnis[Manifest.permission.CAMERA] == true || darf(Manifest.permission.CAMERA)
+        abgelehnt = !erlaubt
+        if (erlaubt) kameraStarten()
+    }
+
+    private val ortRecht = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { ergebnis ->
+        // Ohne Erlaubnis bleibt die Ortsangabe aus
+        if (ergebnis.values.none { it }) einstellungen.ortsangabe = false
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        einstellungen = Einstellungen(this)
+        erlaubt = darf(Manifest.permission.CAMERA)
+        setContent {
+            val k = kamera
+            when {
+                !erlaubt -> Erlaubnis()
+                k == null -> Unit
+                schirm == Schirm.EINSTELLUNGEN -> {
+                    BackHandler { schirm = Schirm.KAMERA }
+                    EinstellungenSchirm(
+                        einstellungen,
+                        zurueck = { schirm = Schirm.KAMERA },
+                        ortErlauben = {
+                            ortRecht.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                        },
+                        neuBinden = { k.neuBinden() },
+                    )
+                }
+                schirm == Schirm.ANSICHT -> {
+                    BackHandler { schirm = Schirm.KAMERA }
+                    AnsichtSchirm(zurueck = { schirm = Schirm.KAMERA }, geaendert = { k.ladeLetzte() })
+                }
+                else -> KameraSchirm(
+                    k,
+                    einstellungen,
+                    zuEinstellungen = { schirm = Schirm.EINSTELLUNGEN },
+                    zurAnsicht = { schirm = Schirm.ANSICHT },
+                    ausloeser = ausloeser,
+                )
+            }
+        }
+        if (erlaubt) kameraStarten() else rechte.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+    }
+
+    private fun kameraStarten() {
+        if (kamera != null) return
+        kamera = Kamera(this, this, einstellungen).also { it.starten() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Vollbild wie die iOS-Kamera: Leisten nur auf Wisch
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.navigationBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        if (!erlaubt && darf(Manifest.permission.CAMERA)) {
+            erlaubt = true
+            kameraStarten()
+        }
+        kamera?.ladeLetzte()
+    }
+
+    override fun onStop() {
+        kamera?.beenden()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        kamera?.schliessen()
+        super.onDestroy()
+    }
+
+    // ---------- Lautstärketasten als Auslöser (H-Grund, H-Video, H-Serie) ----------
+    private var tasteGehalten = false
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (schirm != Schirm.KAMERA || kamera == null || !istLautstaerke(keyCode)) return super.onKeyDown(keyCode, event)
+        if (event.repeatCount > 0 && !tasteGehalten && event.eventTime - event.downTime > HALTEN_MS) {
+            tasteGehalten = true
+            ausloeser.halten(keyCode == KeyEvent.KEYCODE_VOLUME_UP && einstellungen.lauterFuerSerie)
+        }
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (schirm != Schirm.KAMERA || kamera == null || !istLautstaerke(keyCode)) return super.onKeyUp(keyCode, event)
+        if (tasteGehalten) ausloeser.loslassen() else ausloeser.tippen()
+        tasteGehalten = false
+        return true
+    }
+
+    private fun istLautstaerke(code: Int) = code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
+
+    private fun darf(recht: String) = ContextCompat.checkSelfPermission(this, recht) == PackageManager.PERMISSION_GRANTED
+
+    @androidx.compose.runtime.Composable
+    private fun Erlaubnis() {
+        Column(
+            Modifier.fillMaxSize().background(Color.Black).padding(32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BasicText(stringResource(R.string.permission_title), style = TextStyle(color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold))
+            BasicText(
+                stringResource(R.string.permission_text),
+                style = TextStyle(color = Color(0xB3FFFFFF), fontSize = 16.sp, textAlign = TextAlign.Center),
+            )
+            BasicText(
+                stringResource(if (abgelehnt) R.string.permission_settings else R.string.permission_button),
+                Modifier
+                    .background(Color(0xFF0088FF), RoundedCornerShape(50))
+                    .clickable {
+                        if (abgelehnt) {
+                            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+                        } else {
+                            rechte.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+                        }
+                    }
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                style = TextStyle(color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+            )
+        }
+    }
+
+    companion object {
+        private const val HALTEN_MS = 400L
+    }
+}

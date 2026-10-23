@@ -1,0 +1,722 @@
+package io.github.veritasx1.licam.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.net.Uri
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import io.github.veritasx1.licam.R
+import io.github.veritasx1.licam.camera.Kamera
+import io.github.veritasx1.licam.data.Blitz
+import io.github.veritasx1.licam.data.Einstellungen
+import io.github.veritasx1.licam.data.Format
+import io.github.veritasx1.licam.data.Modus
+import io.github.veritasx1.licam.data.VideoQualitaet
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+private val weiss = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+
+/** Was der Bildschirm gerade zusätzlich zeigt (Fokus, Menü, Timer). */
+private class Zustand {
+    var fokus by mutableStateOf<Offset?>(null)
+    var fokusZeit by mutableIntStateOf(0)
+    var menue by mutableStateOf(false)
+    var timer by mutableIntStateOf(0)
+    var countdown by mutableIntStateOf(0)
+    var quickTake by mutableStateOf(false)
+    var quickTakeGesperrt by mutableStateOf(false)
+    var zoomRad by mutableStateOf(false)
+}
+
+/**
+ * Hauptbildschirm wie die iOS-26/27-Kamera (Recherche 1.2/1.3, K1–K4): Sucher, oben links Videoformat, oben rechts Blitz
+ * und Menüknopf, unten Zoomstufen über dem Auslöser, Miniatur links, Kamerawechsel rechts, Moduskapsel darunter.
+ */
+@Composable
+fun KameraSchirm(
+    kamera: Kamera,
+    einstellungen: Einstellungen,
+    zuEinstellungen: () -> Unit,
+    zurAnsicht: () -> Unit,
+    ausloeser: AusloeserSignal,
+) {
+    val z = remember { Zustand() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val view = LocalView.current
+    val dichte = LocalDensity.current
+    var timerJob by remember { mutableStateOf<Job?>(null) }
+
+    fun ausloesen() {
+        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        when {
+            kamera.modus == Modus.VIDEO -> if (kamera.nimmtAuf) kamera.videoStopp() else kamera.videoStart()
+            z.quickTake -> { kamera.videoStopp(); z.quickTake = false; z.quickTakeGesperrt = false }
+            z.countdown > 0 -> { timerJob?.cancel(); z.countdown = 0 }
+            z.timer > 0 -> timerJob = scope.launch {
+                for (s in z.timer downTo 1) { z.countdown = s; delay(1000) }
+                z.countdown = 0
+                kamera.foto()
+            }
+            else -> kamera.foto()
+        }
+    }
+    // Lautstärketasten (MainActivity) lösen wie der Auslöser aus; lang gehalten = QuickTake bzw. Serie
+    ausloeser.tippen = { ausloesen() }
+    ausloeser.halten = { serie ->
+        if (kamera.modus == Modus.FOTO) {
+            if (serie) kamera.serieStart() else { z.quickTake = true; kamera.videoStart() }
+        }
+    }
+    ausloeser.loslassen = {
+        kamera.serieStopp()
+        if (z.quickTake && !z.quickTakeGesperrt) { kamera.videoStopp(); z.quickTake = false }
+    }
+
+    val aufnahmeLaeuft = kamera.nimmtAuf
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        val breite = maxWidth
+        val video = kamera.modus == Modus.VIDEO || z.quickTake
+        // Sucherrahmen: Foto im gewählten Format, Video 16:9; unter der oberen Leiste, leicht über der Mitte
+        val verhaeltnis = if (video) 16f / 9f else kamera.format.hoch
+        val rahmenHoehe = (breite * verhaeltnis).coerceAtMost(maxHeight)
+        val oben = ((maxHeight - rahmenHoehe) / 2 - 36.dp).coerceAtLeast(if (verhaeltnis > 1.5f) 0.dp else 96.dp)
+            .coerceAtMost(maxHeight - rahmenHoehe)
+        Box(
+            Modifier
+                .offset(y = oben)
+                .width(breite)
+                .height(rahmenHoehe)
+                .clip(RoundedCornerShape(if (verhaeltnis > 1.5f) 0.dp else 2.dp))
+                .pointerInput(kamera.modus) {
+                    detectTapGestures(
+                        onTap = { pos ->
+                            if (z.menue) { z.menue = false; return@detectTapGestures }
+                            kamera.sperreLoesen()
+                            kamera.fokus(pos.x, pos.y, sperren = false)
+                            z.fokus = pos
+                            z.fokusZeit++
+                        },
+                        onLongPress = { pos ->
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            kamera.fokus(pos.x, pos.y, sperren = true)
+                            z.fokus = pos
+                            z.fokusZeit++
+                        },
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, _, faktor, _ ->
+                        if (faktor != 1f) kamera.setzeZoom(kamera.zoom * faktor)
+                    }
+                }
+                .pointerInput(kamera.modus, aufnahmeLaeuft) {
+                    // Wischen: waagrecht = Modus wie ein Drehrad (Recherche 1.2), nach oben = Werkzeugmenü (H-Werkz)
+                    var summe = Offset.Zero
+                    detectDragGestures(
+                        onDragStart = { summe = Offset.Zero },
+                        onDragEnd = {
+                            val schwelle = 60.dp.toPx()
+                            when {
+                                abs(summe.x) > schwelle && abs(summe.x) > abs(summe.y) * 1.5f && !aufnahmeLaeuft ->
+                                    kamera.setzeModus(if (summe.x > 0) Modus.VIDEO else Modus.FOTO)
+                                -summe.y > schwelle && abs(summe.y) > abs(summe.x) * 1.5f -> z.menue = true
+                                summe.y > schwelle && abs(summe.y) > abs(summe.x) * 1.5f -> z.menue = false
+                            }
+                        },
+                    ) { change, drag ->
+                        // Nach einem Fokustipp verschiebt senkrechtes Ziehen die Belichtung (die Sonne am Rahmen)
+                        val f = z.fokus
+                        if (f != null && abs(drag.y) > abs(drag.x)) {
+                            val schritte = -drag.y / 6.dp.toPx()
+                            belichtungsRest += schritte
+                            val ganz = belichtungsRest.toInt()
+                            if (ganz != 0) {
+                                belichtungsRest -= ganz
+                                kamera.setzeBelichtung(kamera.belichtung + ganz)
+                                z.fokusZeit++
+                            }
+                        }
+                        summe += drag
+                        change.consume()
+                    }
+                },
+        ) {
+            AndroidView({ kamera.vorschau }, Modifier.fillMaxSize())
+            if (einstellungen.raster) Raster()
+            if (einstellungen.wasserwaage) Wasserwaage()
+            z.fokus?.let { Fokusrahmen(it, z.fokusZeit, kamera, onAus = { if (!kamera.gesperrt) z.fokus = null }) }
+            AusloeseBlitz(kamera.ausloeseZaehler)
+            if (z.countdown > 0) {
+                BasicText(
+                    z.countdown.toString(),
+                    Modifier.align(Alignment.Center),
+                    style = TextStyle(color = Color.White, fontSize = 96.sp, fontWeight = FontWeight.Light),
+                )
+            }
+        }
+
+        // ---------- oben ----------
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .height(36.dp),
+        ) {
+            if (aufnahmeLaeuft) {
+                Laufzeit(kamera.dauerMs, kamera.pausiert, Modifier.align(Alignment.Center))
+            } else {
+                if (kamera.modus == Modus.VIDEO) {
+                    // Videoformat oben links antippen (H-Video); hier wechselt ein Tipp durch die Auflösungen
+                    BasicText(
+                        einstellungen.videoQualitaet.text + " · 30",
+                        Modifier
+                            .align(Alignment.CenterStart)
+                            .glas(RoundedCornerShape(50))
+                            .clickable {
+                                einstellungen.videoQualitaet = VideoQualitaet.entries[(einstellungen.videoQualitaet.ordinal + 1) % VideoQualitaet.entries.size]
+                                kamera.neuBinden()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        style = weiss,
+                    )
+                }
+                Row(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .glas(RoundedCornerShape(50))
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (kamera.hatBlitz) {
+                        Knopf(
+                            when (kamera.blitz) { Blitz.AUTO -> Symbol.BLITZ_AUTO; Blitz.EIN -> Symbol.BLITZ; Blitz.AUS -> Symbol.BLITZ_AUS },
+                            stringResource(R.string.tool_flash),
+                            farbe = if (kamera.blitz == Blitz.EIN) KameraGelb else Color.White,
+                        ) { kamera.naechsterBlitz() }
+                    }
+                    Knopf(Symbol.MEHR, stringResource(R.string.menu)) { z.menue = !z.menue }
+                }
+            }
+            if (kamera.gesperrt) {
+                BasicText(
+                    stringResource(R.string.aeaf_lock),
+                    Modifier
+                        .align(Alignment.Center)
+                        .background(KameraGelb, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = TextStyle(color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                )
+            }
+        }
+
+        // ---------- unten ----------
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            kamera.qrText?.takeIf { kamera.modus == Modus.FOTO && !z.menue }?.let { QrKapsel(it) }
+            Zoomstufen(kamera, z)
+            Spacer(Modifier.height(14.dp))
+            // Maße vom iPhone SE 2, iOS 26.5 (Michelle, K1 569adaac): Miniatur Ø 48 bei 16 links, Kamerawechsel Ø 44
+            // bei 18,5 rechts, Auslöser Ø 55 im Glasring Ø 66
+            Box(Modifier.fillMaxWidth().height(76.dp).padding(start = 16.dp, end = 18.5.dp)) {
+                // links: Miniatur bzw. Pause während des Videos
+                if (aufnahmeLaeuft && !z.quickTake) {
+                    Knopf(Symbol.PAUSE, stringResource(if (kamera.pausiert) R.string.record_resume else R.string.record_pause),
+                        Modifier.align(Alignment.CenterStart).size(44.dp).glas(CircleShape)) { kamera.pauseUmschalten() }
+                } else {
+                    Miniatur(kamera, Modifier.align(Alignment.CenterStart), zurAnsicht)
+                }
+                Ausloeser(kamera, z, Modifier.align(Alignment.Center), ::ausloesen)
+                // rechts: Kamerawechsel bzw. Standfoto während des Videos
+                if (aufnahmeLaeuft) {
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(44.dp)
+                            .glas(CircleShape)
+                            .semantics { contentDescription = context.getString(R.string.still_photo) }
+                            .clickable { kamera.foto() },
+                        contentAlignment = Alignment.Center,
+                    ) { Box(Modifier.size(30.dp).background(Color.White, CircleShape)) }
+                } else {
+                    Knopf(Symbol.WECHSELN, stringResource(R.string.switch_camera),
+                        Modifier.align(Alignment.CenterEnd).size(44.dp).glas(CircleShape), groesse = 24.dp) { kamera.wechseln() }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Moduskapsel(kamera, Modifier.alpha(if (aufnahmeLaeuft) 0f else 1f)) { z.menue = true }
+        }
+
+        Werkzeugmenue(
+            offen = z.menue,
+            kamera = kamera,
+            timer = z.timer,
+            setzeTimer = { z.timer = it },
+            schliessen = { z.menue = false },
+            zuEinstellungen = { z.menue = false; zuEinstellungen() },
+        )
+    }
+
+    LaunchedEffect(z.fokusZeit) {
+        if (z.fokus != null && !kamera.gesperrt) {
+            delay(2500)
+            if (!kamera.gesperrt) z.fokus = null
+        }
+    }
+}
+
+private var belichtungsRest = 0f
+
+/** Lautstärketasten und andere Auslöser von außen. */
+class AusloeserSignal {
+    var tippen: () -> Unit = {}
+    var halten: (serie: Boolean) -> Unit = {}
+    var loslassen: () -> Unit = {}
+}
+
+@Composable
+private fun Knopf(
+    symbol: Symbol,
+    beschreibung: String,
+    modifier: Modifier = Modifier.size(36.dp),
+    groesse: androidx.compose.ui.unit.Dp = 20.dp,
+    farbe: Color = Color.White,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .semantics { contentDescription = beschreibung }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) { SymbolBild(symbol, groesse = groesse, farbe = farbe) }
+}
+
+@Composable
+private fun Laufzeit(ms: Long, pausiert: Boolean, modifier: Modifier) {
+    val s = ms / 1000
+    BasicText(
+        "%02d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60),
+        modifier
+            .background(if (pausiert) Color(0x99000000) else KameraRot, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        style = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium),
+    )
+}
+
+/** Miniatur der letzten Aufnahme unten links, rund (iOS 26, Recherche 1.2). */
+@Composable
+private fun Miniatur(kamera: Kamera, modifier: Modifier, zurAnsicht: () -> Unit) {
+    val beschreibung = stringResource(R.string.last_capture)
+    Box(
+        modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(Color(0x33FFFFFF))
+            .border(1.dp, Color(0x66FFFFFF), CircleShape)
+            .semantics { contentDescription = beschreibung }
+            .clickable { zurAnsicht() },
+    ) {
+        kamera.letzte?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (kamera.serienZahl > 0) {
+            BasicText(kamera.serienZahl.toString(), Modifier.align(Alignment.Center), style = weiss.copy(fontSize = 15.sp))
+        }
+    }
+}
+
+/**
+ * Auslöser: Tippen = Foto bzw. Video Start/Stopp. Im Fotomodus gedrückt halten = QuickTake (Video, solange gehalten),
+ * dabei nach rechts zum Schloss ziehen = weiter freihändig; nach links zur Miniatur ziehen = Serienbild (H-Video, H-Serie).
+ */
+@Composable
+private fun Ausloeser(kamera: Kamera, z: Zustand, modifier: Modifier, ausloesen: () -> Unit) {
+    val view = LocalView.current
+    val videoRing = kamera.modus == Modus.VIDEO || z.quickTake
+    var versatz by remember { mutableFloatStateOf(0f) }
+    var serie by remember { mutableStateOf(false) }
+    val laeuft = kamera.nimmtAuf
+    // weiße Scheibe Ø 55 im Ring Ø 66 (0,83); während der Aufnahme das kleinere rote Quadrat
+    val innen by animateFloatAsState(if (laeuft) 0.45f else 55f / 66f, tween(200), label = "innen")
+    val beschreibung = stringResource(
+        if (kamera.modus == Modus.VIDEO || z.quickTake) (if (laeuft) R.string.record_stop else R.string.record_start) else R.string.shutter,
+    )
+    Box(
+        modifier
+            .offset { IntOffset(versatz.roundToInt(), 0) }
+            .size(66.dp)
+            .semantics { contentDescription = beschreibung }
+            .pointerInput(kamera.modus, laeuft, z.quickTake) {
+                awaitEachGesture {
+                    val start = awaitFirstDown()
+                    val lang = 400L
+                    var gehalten = false
+                    var bewegt = 0f
+                    val beginn = start.uptimeMillis
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val c = event.changes.firstOrNull { it.id == start.id } ?: break
+                        if (!c.pressed) break
+                        bewegt += c.positionChange().x
+                        c.consume()
+                        if (kamera.modus == Modus.FOTO && !laeuft) {
+                            if (!gehalten && !serie && bewegt < -40.dp.toPx()) {
+                                // zur Miniatur gezogen: Serie, solange gehalten
+                                serie = true
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                kamera.serieStart()
+                            }
+                            if (!gehalten && !serie && c.uptimeMillis - beginn > lang) {
+                                gehalten = true
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                z.quickTake = true
+                                kamera.videoStart()
+                            }
+                            if (gehalten) {
+                                versatz = bewegt.coerceIn(0f, 90.dp.toPx())
+                                if (versatz > 70.dp.toPx() && !z.quickTakeGesperrt) {
+                                    z.quickTakeGesperrt = true
+                                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                }
+                            }
+                        } else if (z.quickTake && c.uptimeMillis - beginn > lang) {
+                            gehalten = true
+                        }
+                    }
+                    versatz = 0f
+                    when {
+                        serie -> { serie = false; kamera.serieStopp() }
+                        gehalten && z.quickTake && !z.quickTakeGesperrt -> { kamera.videoStopp(); z.quickTake = false }
+                        gehalten -> Unit
+                        else -> ausloesen()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        // Glasring statt des weißen Rings (iOS 26, Recherche 1.2)
+        Box(Modifier.fillMaxSize().glas(CircleShape))
+        val farbe = if (videoRing) KameraRot else Color.White
+        val form = if (laeuft) RoundedCornerShape(8.dp) else CircleShape
+        Box(Modifier.size(66.dp * innen).background(farbe, form))
+    }
+    if (z.quickTake && !z.quickTakeGesperrt) {
+        // Schloss rechts vom Auslöser, solange QuickTake gehalten wird
+        Box(modifier.offset(x = 84.dp).size(36.dp).glas(CircleShape), contentAlignment = Alignment.Center) {
+            SymbolBild(Symbol.SCHLOSS, groesse = 18.dp)
+        }
+    }
+}
+
+/** Zoomstufen über dem Auslöser (0,5× nur mit Ultraweitwinkel, 2× digital); halten und ziehen = Zoomrad. */
+@Composable
+private fun Zoomstufen(kamera: Kamera, z: Zustand) {
+    val stufen = buildList {
+        if (kamera.zoomMin < 0.95f) add(kamera.zoomMin.coerceAtLeast(0.5f))
+        add(1f)
+        if (kamera.zoomMax >= 2f) add(2f)
+        if (kamera.zoomMax >= 5f) add(5f)
+    }
+    if (stufen.size < 2 && kamera.zoom <= 1.01f) {
+        Spacer(Modifier.height(38.dp))
+        return
+    }
+    val aktiv = stufen.minByOrNull { abs(ln(it) - ln(kamera.zoom)) } ?: 1f
+    var startZoom by remember { mutableFloatStateOf(1f) }
+    Row(
+        Modifier
+            .glas(RoundedCornerShape(50))
+            .padding(horizontal = 3.dp, vertical = 3.dp)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { startZoom = kamera.zoom; z.zoomRad = true },
+                    onDragEnd = { z.zoomRad = false },
+                    onDragCancel = { z.zoomRad = false },
+                ) { change, _ ->
+                    change.consume()
+                    // waagrecht ziehen: 120 dp je Verdopplung, wie ein Drehrad unter dem Finger
+                    val dx = change.position.x - change.previousPosition.x
+                    startZoom *= 2f.pow(-dx / 120.dp.toPx())
+                    kamera.setzeZoom(startZoom)
+                }
+            },
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (s in stufen) {
+            val gewaehlt = s == aktiv
+            val text = if (gewaehlt) formatZoom(kamera.zoom) + "×" else formatZoom(s)
+            Box(
+                Modifier
+                    .size(if (gewaehlt) 36.dp else 30.dp)
+                    .background(Color(0x40000000), CircleShape)
+                    .clickable { kamera.setzeZoom(s) },
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(text, style = weiss.copy(color = if (gewaehlt) KameraGelb else Color.White, fontSize = if (gewaehlt) 12.sp else 11.sp))
+            }
+        }
+    }
+}
+
+private fun formatZoom(z: Float): String {
+    val r = (z * 10).roundToInt() / 10f
+    return if (r % 1f == 0f) r.toInt().toString() else r.toString().replace('.', ',').removePrefix("0")
+}
+
+/** Moduskapsel unter dem Auslöser: „Foto“ und „Video“ als Glas-Segmente (iOS 26); erneuter Tipp öffnet das Menü. */
+@Composable
+private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
+    // iPhone SE 2 (Michelle): Kapsel 165 × 44, Segment 83 × 33, Großbuchstaben, gewählt gelb #FEF657, sonst weiß
+    Row(
+        modifier
+            .width(165.dp)
+            .height(44.dp)
+            .glas(RoundedCornerShape(50))
+            .padding(horizontal = 0.dp, vertical = 5.5.dp)
+            .pointerInput(Unit) {
+                var summe = Offset.Zero
+                detectDragGestures(onDragStart = { summe = Offset.Zero }, onDragEnd = {
+                    when {
+                        summe.x > 40.dp.toPx() -> kamera.setzeModus(Modus.VIDEO)
+                        summe.x < -40.dp.toPx() -> kamera.setzeModus(Modus.FOTO)
+                        summe.y < -40.dp.toPx() -> menue()
+                    }
+                }) { c, d -> summe += d; c.consume() }
+            },
+    ) {
+        // Drehrad: Video liegt links von Foto
+        for (m in listOf(Modus.VIDEO, Modus.FOTO)) {
+            val gewaehlt = kamera.modus == m
+            Box(
+                Modifier
+                    .width(82.5.dp)
+                    .height(33.dp)
+                    .background(if (gewaehlt) Color(0x33FFFFFF) else Color.Transparent, RoundedCornerShape(50))
+                    .clickable { if (gewaehlt) menue() else kamera.setzeModus(m) },
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(
+                    stringResource(if (m == Modus.FOTO) R.string.mode_photo else R.string.mode_video).uppercase(),
+                    style = weiss.copy(fontSize = 13.sp, letterSpacing = 0.5.sp, color = if (gewaehlt) ModusGelb else Color.White),
+                )
+            }
+        }
+    }
+}
+
+/** Gelber Fokusrahmen mit Sonne für die Belichtung (H-Werkz); bleibt bei AE/AF-Sperre stehen. */
+@Composable
+private fun Fokusrahmen(pos: Offset, zeit: Int, kamera: Kamera, onAus: () -> Unit) {
+    val dichte = LocalDensity.current
+    val groesse = 74.dp
+    val px = with(dichte) { groesse.toPx() }
+    val skala = remember(zeit) { Animatable(1.25f) }
+    LaunchedEffect(zeit) { skala.animateTo(1f, tween(220)) }
+    Box(
+        Modifier
+            .offset { IntOffset((pos.x - px / 2).roundToInt(), (pos.y - px / 2).roundToInt()) }
+            .size(groesse),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val s = skala.value
+            val w = size.width * s
+            val o = Offset((size.width - w) / 2, (size.height - w) / 2)
+            drawRect(KameraGelb, o, Size(w, w), style = Stroke(1.2.dp.toPx()))
+            val m = 5.dp.toPx()
+            for ((x, y, dx, dy) in listOf(
+                listOf(o.x + w / 2, o.y, 0f, m), listOf(o.x + w / 2, o.y + w, 0f, -m),
+                listOf(o.x, o.y + w / 2, m, 0f), listOf(o.x + w, o.y + w / 2, -m, 0f),
+            )) drawLine(KameraGelb, Offset(x, y), Offset(x + dx, y + dy), 1.2.dp.toPx())
+        }
+        // Sonne rechts am Rahmen; ihr Abstand zeigt die Korrektur
+        val spanne = (kamera.belichtungMax - kamera.belichtungMin).coerceAtLeast(1)
+        val anteil = (kamera.belichtung - kamera.belichtungMin).toFloat() / spanne
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 22.dp, y = (groesse - 18.dp) * (1f - anteil)),
+        ) { SymbolBild(Symbol.SONNE, groesse = 18.dp, farbe = KameraGelb) }
+    }
+}
+
+/** Kurzes Abdunkeln beim Auslösen. */
+@Composable
+private fun AusloeseBlitz(zaehler: Int) {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(zaehler) {
+        if (zaehler == 0) return@LaunchedEffect
+        a.snapTo(0.85f)
+        a.animateTo(0f, tween(180))
+    }
+    if (a.value > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = a.value)))
+}
+
+/** Drittelraster (Einstellungen › Raster). */
+@Composable
+private fun Raster() {
+    Canvas(Modifier.fillMaxSize()) {
+        val c = Color(0x66FFFFFF)
+        val w = 0.6.dp.toPx()
+        for (i in 1..2) {
+            drawLine(c, Offset(size.width * i / 3, 0f), Offset(size.width * i / 3, size.height), w)
+            drawLine(c, Offset(0f, size.height * i / 3), Offset(size.width, size.height * i / 3), w)
+        }
+    }
+}
+
+/** Wasserwaage: Linie in der Mitte, gelb und durchgehend, sobald das Gerät gerade ist (Einstellungen › Wasserwaage). */
+@Composable
+private fun Wasserwaage() {
+    val context = LocalContext.current
+    var winkel by remember { mutableFloatStateOf(0f) }
+    DisposableEffect(Unit) {
+        val sm = context.getSystemService(SensorManager::class.java)
+        val sensor = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val hoerer = object : SensorEventListener {
+            override fun onSensorChanged(e: SensorEvent) {
+                // Hochformat: Neigung um die Blickachse; im Querformat zählt die andere Achse
+                val (x, y) = e.values[0] to e.values[1]
+                val roh = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
+                winkel = if (abs(roh) > 45f && abs(roh) < 135f) roh - 90f * kotlin.math.sign(roh) else if (abs(roh) >= 135f) roh - 180f * kotlin.math.sign(roh) else roh
+            }
+            override fun onAccuracyChanged(s: Sensor?, a: Int) = Unit
+        }
+        sensor?.let { sm.registerListener(hoerer, it, SensorManager.SENSOR_DELAY_UI) }
+        onDispose { sm?.unregisterListener(hoerer) }
+    }
+    val gerade = abs(winkel) < 1f
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.width(140.dp).height(2.dp).rotate(if (gerade) 0f else winkel)) {
+            val c = if (gerade) KameraGelb else Color.White
+            if (gerade) {
+                drawLine(c, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.5.dp.toPx())
+            } else {
+                drawLine(c, Offset(0f, size.height / 2), Offset(size.width * 0.4f, size.height / 2), 1.5.dp.toPx())
+                drawLine(c, Offset(size.width * 0.6f, size.height / 2), Offset(size.width, size.height / 2), 1.5.dp.toPx())
+            }
+        }
+    }
+}
+
+/** QR-Code erkannt: Kapsel über den Zoomstufen; nichts wird von selbst geöffnet (Recherche K6). */
+@Composable
+private fun QrKapsel(text: String) {
+    val context = LocalContext.current
+    val link = text.trim().takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+    val anzeige = link?.let { Uri.parse(it).host ?: it } ?: text.take(40)
+    AnimatedVisibility(true, enter = fadeIn(), exit = fadeOut()) {
+        Row(
+            Modifier
+                .padding(bottom = 12.dp)
+                .glas(RoundedCornerShape(50), hell = true)
+                .clickable {
+                    if (link != null) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    } else {
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("QR", text))
+                    }
+                }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SymbolBild(Symbol.QR, groesse = 18.dp, farbe = Color.Black)
+            Spacer(Modifier.width(8.dp))
+            BasicText(
+                if (link != null) stringResource(R.string.qr_open, anzeige) else stringResource(R.string.qr_text, anzeige),
+                style = TextStyle(color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center),
+            )
+        }
+    }
+}

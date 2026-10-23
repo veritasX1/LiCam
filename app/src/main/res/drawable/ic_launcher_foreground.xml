@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kameragehäuse mit Objektiv, eigene Zeichnung -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FF1C1C1E"
+        android:pathData="M36,40 L43,40 L47,34 L61,34 L65,40 L72,40 Q78,40 78,46 L78,70 Q78,76 72,76 L36,76 Q30,76 30,70 L30,46 Q30,40 36,40 Z" />
+    <path android:fillColor="#FFE5E5EA"
+        android:pathData="M54,46 A12,12 0 1,1 53.99,46 Z" />
+    <path android:fillColor="#FF1C1C1E"
+        android:pathData="M54,50 A8,8 0 1,1 53.99,50 Z" />
+    <path android:fillColor="#FFFFCC00"
+        android:pathData="M70,45 A2.5,2.5 0 1,1 69.99,45 Z" />
+</vector>

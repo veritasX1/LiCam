@@ -1,0 +1,465 @@
+package io.github.veritasx1.licam.camera
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.location.Location
+import android.location.LocationManager
+import android.media.MediaActionSound
+import android.net.Uri
+import android.util.Log
+import android.view.OrientationEventListener
+import android.view.Surface
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.PreviewView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import io.github.veritasx1.licam.data.Ablage
+import io.github.veritasx1.licam.data.Blitz
+import io.github.veritasx1.licam.data.Einstellungen
+import io.github.veritasx1.licam.data.Format
+import io.github.veritasx1.licam.data.Modus
+import io.github.veritasx1.licam.data.VideoQualitaet
+import java.util.concurrent.Executors
+
+/**
+ * Die Kamera hinter dem Sucher (CameraX). Hält ihren Zustand als Compose-State, damit die Oberfläche ihn direkt zeigt.
+ * Im Fotomodus laufen Vorschau, Foto, Video (QuickTake ohne Neustart) und – wenn das Gerät vier gleichzeitige Ströme
+ * schafft – die QR-Analyse; im Videomodus Vorschau, Video und Foto (Standbild während der Aufnahme, H-Video).
+ */
+class Kamera(private val context: Context, private val owner: LifecycleOwner, private val einstellungen: Einstellungen) {
+    val vorschau = PreviewView(context).apply {
+        scaleType = PreviewView.ScaleType.FILL_CENTER
+        // TextureView: lässt sich von Compose beschneiden und abrunden (Bildrahmen 1:1/4:3)
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+    }
+
+    var modus by mutableStateOf(einstellungen.let { if (it.modusBehalten) it.letzterModus else Modus.FOTO })
+        private set
+    var front by mutableStateOf(false)
+        private set
+    var blitz by mutableStateOf(Blitz.AUTO)
+        private set
+    var format by mutableStateOf(Format.VIER_DREI)
+        private set
+    var hatBlitz by mutableStateOf(false)
+        private set
+    var zoom by mutableFloatStateOf(1f)
+        private set
+    var zoomMin by mutableFloatStateOf(1f)
+        private set
+    var zoomMax by mutableFloatStateOf(1f)
+        private set
+    var belichtung by mutableIntStateOf(if (einstellungen.belichtungBehalten) einstellungen.letzteBelichtung else 0)
+        private set
+    var belichtungMin by mutableIntStateOf(0)
+        private set
+    var belichtungMax by mutableIntStateOf(0)
+        private set
+    /** Schritt der Belichtungskorrektur in Blendenstufen (EV) je Index. */
+    var belichtungSchritt by mutableFloatStateOf(0f)
+        private set
+    var gesperrt by mutableStateOf(false)
+        private set
+    var nimmtAuf by mutableStateOf(false)
+        private set
+    var pausiert by mutableStateOf(false)
+        private set
+    var dauerMs by mutableLongStateOf(0L)
+        private set
+    var qrText by mutableStateOf<String?>(null)
+        private set
+    var letzte by mutableStateOf<Bitmap?>(null)
+        private set
+    var serienZahl by mutableIntStateOf(0)
+        private set
+    /** Drehung des Geräts für Bilder und Symbole (Surface.ROTATION_*), die Oberfläche selbst bleibt hochkant. */
+    var drehung by mutableIntStateOf(Surface.ROTATION_0)
+        private set
+    /** Blitzt kurz schwarz beim Auslösen (iOS-Rückmeldung). */
+    var ausloeseZaehler by mutableIntStateOf(0)
+        private set
+    var fehler by mutableStateOf<String?>(null)
+
+    private var provider: ProcessCameraProvider? = null
+    private var camera: Camera? = null
+    private var foto: ImageCapture? = null
+    private var video: VideoCapture<Recorder>? = null
+    private var analyse: ImageAnalysis? = null
+    private var aufnahme: Recording? = null
+    private val arbeiter = Executors.newSingleThreadExecutor()
+    /** Die QR-Analyse läuft für sich, damit Speichern und Vorschaubilder nicht hinter ihr warten. */
+    private val analyseArbeiter = Executors.newSingleThreadExecutor()
+    private val haupt = ContextCompat.getMainExecutor(context)
+    private val ton = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) }
+    private val qr = QrLeser { text -> haupt.execute { qrText = text } }
+
+    private val lage = object : OrientationEventListener(context) {
+        override fun onOrientationChanged(grad: Int) {
+            if (grad == ORIENTATION_UNKNOWN) return
+            val neu = when (grad) {
+                in 45 until 135 -> Surface.ROTATION_270
+                in 135 until 225 -> Surface.ROTATION_180
+                in 225 until 315 -> Surface.ROTATION_90
+                else -> Surface.ROTATION_0
+            }
+            if (neu != drehung) {
+                drehung = neu
+                foto?.targetRotation = neu
+                video?.targetRotation = neu
+            }
+        }
+    }
+
+    fun starten() {
+        lage.enable()
+        ProcessCameraProvider.getInstance(context).also { future ->
+            future.addListener({
+                provider = future.get()
+                binden()
+            }, haupt)
+        }
+        ladeLetzte()
+    }
+
+    fun beenden() {
+        lage.disable()
+        aufnahme?.stop()
+    }
+
+    fun schliessen() {
+        arbeiter.shutdown()
+        analyseArbeiter.shutdown()
+        ton.release()
+    }
+
+    fun setzeModus(neu: Modus) {
+        if (neu == modus || nimmtAuf) return
+        modus = neu
+        einstellungen.letzterModus = neu
+        qrText = null
+        binden()
+    }
+
+    fun wechseln() {
+        if (nimmtAuf) return
+        front = !front
+        binden()
+    }
+
+    fun setzeBlitz(neu: Blitz) {
+        blitz = neu
+        foto?.flashMode = blitzModus()
+        // Video: „Blitz“ ist Dauerlicht (wie iOS im Videomodus)
+        camera?.cameraControl?.enableTorch(modus == Modus.VIDEO && neu == Blitz.EIN)
+    }
+
+    fun naechsterBlitz() = setzeBlitz(
+        when (blitz) {
+            Blitz.AUTO -> Blitz.EIN
+            Blitz.EIN -> Blitz.AUS
+            Blitz.AUS -> Blitz.AUTO
+        },
+    )
+
+    fun setzeFormat(neu: Format) {
+        if (neu == format) return
+        format = neu
+        binden()
+    }
+
+    fun setzeZoom(wert: Float) {
+        val z = wert.coerceIn(zoomMin, zoomMax)
+        zoom = z
+        camera?.cameraControl?.setZoomRatio(z)
+    }
+
+    fun setzeBelichtung(index: Int) {
+        val i = index.coerceIn(belichtungMin, belichtungMax)
+        if (i == belichtung) return
+        belichtung = i
+        einstellungen.letzteBelichtung = i
+        camera?.cameraControl?.setExposureCompensationIndex(i)
+    }
+
+    /** Tippen = Fokus und Belichtung auf diese Stelle; [sperren] (gedrückt halten) = AE/AF-Sperre. */
+    fun fokus(x: Float, y: Float, sperren: Boolean) {
+        val cam = camera ?: return
+        val punkt = vorschau.meteringPointFactory.createPoint(x, y)
+        val aktion = FocusMeteringAction.Builder(punkt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+            .apply { if (sperren) disableAutoCancel() }
+            .build()
+        gesperrt = sperren
+        cam.cameraControl.startFocusAndMetering(aktion)
+    }
+
+    fun sperreLoesen() {
+        if (!gesperrt) return
+        gesperrt = false
+        camera?.cameraControl?.cancelFocusAndMetering()
+    }
+
+    /** Foto mit Auslöser, Lautstärketaste oder Timer. */
+    fun foto(fertig: (Uri?) -> Unit = {}) {
+        val capture = foto ?: return
+        rueckmeldung()
+        capture.takePicture(ausgabe(), arbeiter, object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                ladeLetzte()
+                haupt.execute { fertig(output.savedUri) }
+            }
+
+            override fun onError(e: ImageCaptureException) {
+                Log.w(TAG, "Foto nicht gesichert", e)
+                haupt.execute { fehler = e.message; fertig(null) }
+            }
+        })
+    }
+
+    private var serieLaeuft = false
+
+    /** Serienbild: so schnell das Gerät kann, solange gehalten (H-Serie: Auslöser zur Miniatur ziehen). */
+    fun serieStart() {
+        if (serieLaeuft) return
+        serieLaeuft = true
+        serienZahl = 0
+        einzelnesSerienbild()
+    }
+
+    private fun einzelnesSerienbild() {
+        val capture = foto ?: return
+        if (!serieLaeuft) return
+        rueckmeldung(ton = serienZahl % 3 == 0)
+        capture.takePicture(ausgabe(), arbeiter, object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                haupt.execute {
+                    serienZahl++
+                    if (serieLaeuft && serienZahl < SERIE_MAX) einzelnesSerienbild() else serieStopp()
+                }
+            }
+
+            override fun onError(e: ImageCaptureException) {
+                haupt.execute { serieStopp() }
+            }
+        })
+    }
+
+    fun serieStopp() {
+        if (!serieLaeuft) return
+        serieLaeuft = false
+        ladeLetzte()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun videoStart() {
+        val capture = video ?: return
+        if (nimmtAuf) return
+        val optionen = MediaStoreOutputOptions.Builder(context.contentResolver, android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            .setContentValues(Ablage.videoWerte())
+            .apply { if (einstellungen.ortsangabe) ort()?.let { setLocation(it) } }
+            .build()
+        val vorbereitet = capture.output.prepareRecording(context, optionen)
+            .apply { if (darf(Manifest.permission.RECORD_AUDIO)) withAudioEnabled() }
+        if (modus == Modus.VIDEO && blitz == Blitz.EIN) camera?.cameraControl?.enableTorch(true)
+        nimmtAuf = true
+        pausiert = false
+        dauerMs = 0
+        if (einstellungen.ausloeserton) ton.play(MediaActionSound.START_VIDEO_RECORDING)
+        aufnahme = vorbereitet.start(haupt) { ereignis ->
+            when (ereignis) {
+                is VideoRecordEvent.Status -> dauerMs = ereignis.recordingStats.recordedDurationNanos / 1_000_000
+                is VideoRecordEvent.Pause -> pausiert = true
+                is VideoRecordEvent.Resume -> pausiert = false
+                is VideoRecordEvent.Finalize -> {
+                    nimmtAuf = false
+                    pausiert = false
+                    aufnahme = null
+                    if (ereignis.hasError() && ereignis.error != VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA) {
+                        Log.w(TAG, "Video: Fehler ${ereignis.error}", ereignis.cause)
+                    }
+                    ladeLetzte()
+                }
+            }
+        }
+    }
+
+    fun videoStopp() {
+        aufnahme?.stop()
+        if (einstellungen.ausloeserton) ton.play(MediaActionSound.STOP_VIDEO_RECORDING)
+        if (modus != Modus.VIDEO || blitz != Blitz.EIN) camera?.cameraControl?.enableTorch(false)
+    }
+
+    fun pauseUmschalten() {
+        val r = aufnahme ?: return
+        if (pausiert) r.resume() else r.pause()
+    }
+
+    /** Nach geänderten Einstellungen (Videoqualität, QR) neu verbinden. */
+    fun neuBinden() {
+        if (!nimmtAuf) binden()
+    }
+
+    private fun binden() {
+        val p = provider ?: return
+        val selektor = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        if (!p.hasCamera(selektor)) {
+            if (front) front = false
+            return
+        }
+        val video = modus == Modus.VIDEO
+        val verhaeltnis = if (video || format == Format.SECHZEHN_NEUN) AspectRatio.RATIO_16_9 else AspectRatio.RATIO_4_3
+        val aufloesung = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+            .build()
+        val preview = Preview.Builder().setResolutionSelector(aufloesung).build().also { it.surfaceProvider = vorschau.surfaceProvider }
+        val capture = ImageCapture.Builder()
+            .setResolutionSelector(aufloesung)
+            // „Schnellere Aufnahmen priorisieren“ ist bei iOS ab Werk an
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setFlashMode(blitzModus())
+            .setTargetRotation(drehung)
+            .build()
+        val qualitaet = when (einstellungen.videoQualitaet) {
+            VideoQualitaet.HD -> Quality.HD
+            VideoQualitaet.FHD -> Quality.FHD
+            VideoQualitaet.UHD -> Quality.UHD
+        }
+        val recorder = Recorder.Builder()
+            .setQualitySelector(QualitySelector.from(qualitaet, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
+            .build()
+        val videoCapture = VideoCapture.Builder(recorder).setTargetRotation(drehung).build()
+        val analyse = if (!video && einstellungen.qrScannen) {
+            ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(aufloesung)
+                .build().also { it.setAnalyzer(analyseArbeiter, qr) }
+        } else {
+            null
+        }
+        p.unbindAll()
+        val cam = try {
+            p.bindToLifecycle(owner, selektor, gruppe(preview, capture, videoCapture, analyse))
+        } catch (e: IllegalArgumentException) {
+            // Das Gerät schafft nicht alle Ströme zugleich: ohne QR-Analyse
+            Log.i(TAG, "Ohne QR-Analyse gebunden: ${e.message}")
+            p.unbindAll()
+            try {
+                p.bindToLifecycle(owner, selektor, gruppe(preview, capture, videoCapture, null))
+            } catch (e2: IllegalArgumentException) {
+                p.unbindAll()
+                p.bindToLifecycle(owner, selektor, gruppe(preview, capture, null, null))
+            }
+        }
+        camera = cam
+        foto = capture
+        this.video = videoCapture
+        this.analyse = analyse
+        hatBlitz = cam.cameraInfo.hasFlashUnit()
+        cam.cameraInfo.zoomState.value?.let {
+            zoomMin = it.minZoomRatio
+            zoomMax = it.maxZoomRatio
+        }
+        cam.cameraInfo.zoomState.observe(owner) { z ->
+            zoom = z.zoomRatio
+            zoomMin = z.minZoomRatio
+            zoomMax = z.maxZoomRatio
+        }
+        val ev = cam.cameraInfo.exposureState
+        belichtungMin = ev.exposureCompensationRange.lower
+        belichtungMax = ev.exposureCompensationRange.upper
+        belichtungSchritt = ev.exposureCompensationStep.toFloat()
+        if (belichtung != 0 && ev.isExposureCompensationSupported) cam.cameraControl.setExposureCompensationIndex(belichtung)
+        zoom = 1f
+        cam.cameraControl.setZoomRatio(1f)
+        gesperrt = false
+        if (video && blitz == Blitz.EIN) cam.cameraControl.enableTorch(true)
+    }
+
+    private fun gruppe(preview: Preview, capture: ImageCapture, video: VideoCapture<Recorder>?, analyse: ImageAnalysis?): UseCaseGroup =
+        UseCaseGroup.Builder().apply {
+            // Was im Sucherrahmen zu sehen ist, ist auch auf dem Bild (1:1 schneidet aus 4:3)
+            vorschau.viewPort?.let { setViewPort(it) }
+            addUseCase(preview)
+            addUseCase(capture)
+            video?.let { addUseCase(it) }
+            analyse?.let { addUseCase(it) }
+        }.build()
+
+    private fun blitzModus() = when (blitz) {
+        Blitz.AUTO -> ImageCapture.FLASH_MODE_AUTO
+        Blitz.EIN -> ImageCapture.FLASH_MODE_ON
+        Blitz.AUS -> ImageCapture.FLASH_MODE_OFF
+    }
+
+    private fun ausgabe(): ImageCapture.OutputFileOptions {
+        val metadaten = ImageCapture.Metadata().apply {
+            // „Frontkamera spiegeln“: so speichern, wie man es in der Vorschau sieht (H-Selfie)
+            isReversedHorizontal = front && einstellungen.frontSpiegeln
+            if (einstellungen.ortsangabe) location = ort()
+        }
+        return ImageCapture.OutputFileOptions.Builder(
+            context.contentResolver,
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            Ablage.fotoWerte(),
+        ).setMetadata(metadaten).build()
+    }
+
+    /** Auslöserton (abschaltbar, außer wo das Land ihn verlangt) und das kurze Abdunkeln. */
+    private fun rueckmeldung(ton: Boolean = true) {
+        ausloeseZaehler++
+        if (ton && (einstellungen.ausloeserton || MediaActionSound.mustPlayShutterSound())) this.ton.play(MediaActionSound.SHUTTER_CLICK)
+    }
+
+    /** Ort nur auf ausdrücklichen Wunsch und nur der zuletzt bekannte – LiCam fragt keinen Dienst. */
+    @SuppressLint("MissingPermission")
+    private fun ort(): Location? {
+        if (!darf(Manifest.permission.ACCESS_FINE_LOCATION) && !darf(Manifest.permission.ACCESS_COARSE_LOCATION)) return null
+        val lm = context.getSystemService(LocationManager::class.java) ?: return null
+        return listOf(LocationManager.GPS_PROVIDER, LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }
+    }
+
+    private fun darf(recht: String) = ContextCompat.checkSelfPermission(context, recht) == PackageManager.PERMISSION_GRANTED
+
+    fun ladeLetzte() {
+        arbeiter.execute {
+            val neueste = Ablage.alle(context).firstOrNull()
+            val bild = neueste?.let { Ablage.vorschau(context, it, 192) }
+            haupt.execute { letzte = bild }
+        }
+    }
+
+    companion object {
+        private const val TAG = "LiCam"
+        /** Obergrenze einer Serie, damit ein vergessener Finger nicht den Speicher füllt. */
+        const val SERIE_MAX = 999
+    }
+}

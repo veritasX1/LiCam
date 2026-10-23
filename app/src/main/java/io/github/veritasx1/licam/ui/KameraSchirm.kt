@@ -166,6 +166,8 @@ fun KameraSchirm(
     }
 
     val aufnahmeLaeuft = kamera.nimmtAuf
+    // Video-Bedienung (Laufzeit, Pause, Standfoto) nur bei Videoaufnahmen – Pano zeigt nur Pfeil und Stopp (iOS)
+    val videoLaeuft = aufnahmeLaeuft && kamera.modus != Modus.PANO
     // Langdruck auf die Leiste oder einen ihrer Knöpfe: Menü gleich im Bearbeiten (iOS 27, Michelle 0.2.1)
     val bearbeitenOeffnen = {
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -282,7 +284,7 @@ fun KameraSchirm(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .height(36.dp),
         ) {
-            if (aufnahmeLaeuft) {
+            if (videoLaeuft) {
                 Laufzeit(kamera.dauerMs, kamera.pausiert, Modifier.align(Alignment.Center))
             } else {
                 if (kamera.modus.video) {
@@ -385,13 +387,13 @@ fun KameraSchirm(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             kamera.qrText?.takeIf { kamera.modus == Modus.FOTO && !z.menue }?.let { QrKapsel(it) }
-            Zoomstufen(kamera, z)
+            if (!(aufnahmeLaeuft && kamera.modus == Modus.PANO)) Zoomstufen(kamera, z) else Spacer(Modifier.height(38.dp))
             Spacer(Modifier.height(14.dp))
             // Maße vom iPhone SE 2, iOS 26.5 (Michelle, K1 569adaac): Miniatur Ø 48 bei 16 links, Kamerawechsel Ø 44
             // bei 18,5 rechts, Auslöser Ø 55 im Glasring Ø 66
             Box(Modifier.fillMaxWidth().height(76.dp).padding(start = 16.dp, end = 18.5.dp)) {
                 // links: Miniatur bzw. Pause während des Videos
-                if (aufnahmeLaeuft && !z.quickTake) {
+                if (videoLaeuft && !z.quickTake) {
                     Knopf(Symbol.PAUSE, stringResource(if (kamera.pausiert) R.string.record_resume else R.string.record_pause),
                         Modifier.align(Alignment.CenterStart).size(44.dp).glas(CircleShape)) { kamera.pauseUmschalten() }
                 } else {
@@ -399,7 +401,7 @@ fun KameraSchirm(
                 }
                 Ausloeser(kamera, z, Modifier.align(Alignment.Center), ::ausloesen)
                 // rechts: Kamerawechsel bzw. Standfoto während des Videos
-                if (aufnahmeLaeuft) {
+                if (videoLaeuft) {
                     Box(
                         Modifier
                             .align(Alignment.CenterEnd)

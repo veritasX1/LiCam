@@ -378,6 +378,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                     resolver.openOutputStream(uri)?.use { bild.compress(Bitmap.CompressFormat.JPEG, 92, it) }
                 }
                 bild.recycle()
+            } else {
+                haupt.execute { fehler = context.getString(io.github.veritasx1.licam.R.string.pano_too_short) }
             }
             ladeLetzte()
             haupt.execute { verarbeitet = false }

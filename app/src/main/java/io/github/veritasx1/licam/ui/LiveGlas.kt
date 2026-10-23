@@ -77,7 +77,9 @@ class LiveGlas {
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun effekt(v: PreviewView) {
         v.getLocationInWindow(lage)
-        val s = (shader as? RuntimeShader) ?: RuntimeShader(LINSE).also { shader = it }
+        // Shader-Fehler (anderer GPU-Treiber) dürfen die Kamera nicht beenden: dann bleibt die Vorschau ungebrochen
+        val s = (shader as? RuntimeShader) ?: runCatching { RuntimeShader(LINSE) }
+            .onFailure { android.util.Log.w("LiCam", "Glas-Shader", it) }.getOrNull()?.also { shader = it } ?: return
         val rects = FloatArray(MAX * 4)
         val radien = FloatArray(MAX)
         var n = 0

@@ -13,8 +13,8 @@ android {
         // LiUI/LiMaterial (Glas, Fensterunschärfe) brauchen Android 12
         minSdk = 31
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.8.14"
+        versionCode = 35
+        versionName = "0.8.15"
     }
 
     buildTypes {

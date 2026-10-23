@@ -68,7 +68,11 @@ class Ausloeserklick(private val context: Context) {
         val hoch1 = bandpass(anregung, 4400.0, 1.4)
         val hoch2 = bandpass(anregung, 6100.0, 1.4)
         val grenze = (0.14 * rate).toInt()
-        val out = FloatArray(n) { i -> 0.55f * tief[i] + 0.45f * mitte[i] + 0.5f * (if (i < grenze) hoch1[i] else hoch2[i]) }
+        // Michelle 0.8.1: Schwerpunkt lag bei 7,2 statt 4,4 kHz → mehr 1,7–3 kHz, weniger Höhen, Tiefpass 5 kHz
+        // Klick 2 heller als Klick 1 (gemessen 6,1 gegen 4,4 kHz): eigene Mischung und höherer Tiefpass
+        val eins = tiefpass(FloatArray(n) { i -> 0.95f * tief[i] + 0.4f * mitte[i] + 0.2f * hoch1[i] }, 5000.0)
+        val zwei = tiefpass(FloatArray(n) { i -> 0.6f * tief[i] + 0.5f * mitte[i] + 0.55f * hoch2[i] }, 8000.0)
+        val out = FloatArray(n) { i -> if (i < grenze) eins[i] else zwei[i] }
         val spitze = out.maxOf { kotlin.math.abs(it) }.coerceAtLeast(1e-3f)
         return ShortArray(n) { i -> (out[i] / spitze * 0.9f * Short.MAX_VALUE).toInt().toShort() }
     }
@@ -86,8 +90,14 @@ class Ausloeserklick(private val context: Context) {
                 out[k] += (laut * huelle * zufall.nextDouble(-1.0, 1.0)).toFloat()
             }
         }
-        // harter Anschlag
-        stoss(0.0, 0.9f, 1.6, 8.0)
+        // Rauschbett ≈ 0,12 der Spitze unter den Ticks (Michelle 0.8.1: dort war Stille)
+        run {
+            val start = (beginn * rate).toInt()
+            val ende = ((beginn + 0.095) * rate).toInt()
+            for (k in start until ende.coerceAtMost(out.size)) out[k] += (0.12f * zufall.nextDouble(-1.0, 1.0)).toFloat()
+        }
+        // harter Anschlag – schwächer als der Schlag bei 78 ms (gemessen 0,85 : 1,00)
+        stoss(0.0, 0.7f, 1.6, 8.0)
         // Rasseln: Einzelticks alle 8–15 ms, langsam lauter bis zum zweiten Schlag
         var t = 0.010
         while (t < 0.074) {
@@ -96,7 +106,7 @@ class Ausloeserklick(private val context: Context) {
             t += 0.008 + zufall.nextDouble() * 0.007
         }
         // stärkster Schlag nach 78 ms, zwei Nachschläge
-        stoss(0.078, 1.0f, 1.8, 9.0)
+        stoss(0.078, 1.0f, 2.2, 10.0)
         stoss(0.084, 0.6f, 1.2, 5.0)
         stoss(0.090, 0.45f, 1.0, 5.0)
         // leiser Rauschausklang
@@ -107,6 +117,13 @@ class Ausloeserklick(private val context: Context) {
             if (k !in out.indices) break
             out[k] += (0.13f * exp(-i * 1000.0 / rate / 12.0) * zufall.nextDouble(-1.0, 1.0)).toFloat()
         }
+    }
+
+    /** Einpoliger Tiefpass. */
+    private fun tiefpass(ein: FloatArray, grenzeHz: Double): FloatArray {
+        val a = (1 - exp(-2 * PI * grenzeHz / rate)).toFloat()
+        var y = 0f
+        return FloatArray(ein.size) { i -> y += a * (ein[i] - y); y }
     }
 
     /** Bandpass (Biquad nach RBJ, konstante Spitze 0 dB). */

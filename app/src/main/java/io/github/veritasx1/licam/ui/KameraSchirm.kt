@@ -453,7 +453,7 @@ private fun KameraInhalt(
                 }
                 Ausloeser(kamera, z, Modifier.align(Alignment.Center), ::ausloesen)
                 // rechts: Kamerawechsel bzw. Standfoto während des Videos
-                if (videoLaeuft) {
+                if (videoLaeuft && !z.quickTake) {
                     Box(
                         Modifier
                             .align(Alignment.CenterEnd)

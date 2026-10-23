@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -66,8 +67,9 @@ class LiveGlas {
     }
 
     companion object {
-        const val VERKLEINERUNG = 4
-        const val TAKT_MS = 66L
+        // 1/6 und ≈ 10 Bilder/s: die Rückkopie aus der TextureView kostet sonst spürbar (Michelle 0.8.0)
+        const val VERKLEINERUNG = 6
+        const val TAKT_MS = 100L
     }
 }
 
@@ -104,6 +106,9 @@ fun Modifier.glas(form: Shape, hell: Boolean = false, art: LiGlas = LiGlas.KLEIN
     val fuellung = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val toenung = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     this
+        // Eigene Ebene: die Linse wird nur bei neuem Sucherbild neu gerechnet, sonst nur eingeblendet (Michelle 0.8.0:
+        // 6–8 ms je Bild, weil die GPU das Glas mit jedem Kamerabild neu zeichnete)
+        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .clip(form)
         .onGloballyPositioned { val p = it.positionInWindow(); stand[0] = p.x; stand[1] = p.y }
         .drawWithContent {
@@ -119,8 +124,13 @@ fun Modifier.glas(form: Shape, hell: Boolean = false, art: LiGlas = LiGlas.KLEIN
                 if (bild != null && n.isHardwareAccelerated) {
                     lokal.set(quelle.zuFenster)
                     lokal.postTranslate(-stand[0], -stand[1])
-                    val inhalt = BitmapShader(bild, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(lokal) }
-                    fuellung.shader = pinsel.linse(context, inhalt, rect, ecke)
+                    val inhalt = BitmapShader(bild, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                        setLocalMatrix(lokal)
+                        // bilinear: sonst zeigt das Brechungsband die Pixelspalten der kleinen Fassung als Streifen
+                        filterMode = BitmapShader.FILTER_MODE_LINEAR
+                    }
+                    // einfache Linse (ohne Rand-Frost und Farbsaum) – das Livebild ist ohnehin in Bewegung
+                    fuellung.shader = pinsel.linse(context, inhalt, rect, ecke, einfach = true)
                     n.drawPath(pfad, fuellung)
                     // dunkles Glas wie am iPhone über dem Sucher (hell: QR-Kapsel)
                     toenung.color = if (hell) 0x66FFFFFF else 0x33000000

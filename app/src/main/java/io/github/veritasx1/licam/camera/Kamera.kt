@@ -814,7 +814,9 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             if (modus == Modus.ZEITRAFFER || modus == Modus.PANO) p.bindToLifecycle(owner, selektor, gruppe(preview, null, null, analyse))
             // Fotomodus ohne Videoaufnahme: mit ihr begrenzt der Kameratreiber das JPEG auf Videogröße (Michelle 0.6.1:
             // 3264 × 2448 statt 4080 × 3072). QuickTake schaltet sie erst beim Gedrückthalten zu (mitVideo)
-            else p.bindToLifecycle(owner, selektor, gruppe(preview, capture, if (video || mitVideo) videoCapture else null, analyse))
+            // QuickTake: nur Sucher und Video, sonst gibt der Treiber dem Video nur 960 × 720 (Michelle 0.8.0)
+            else if (mitVideo) p.bindToLifecycle(owner, selektor, gruppe(preview, null, videoCapture, null))
+            else p.bindToLifecycle(owner, selektor, gruppe(preview, capture, if (video) videoCapture else null, analyse))
         } catch (e: IllegalArgumentException) {
             // Das Gerät schafft nicht alle Ströme zugleich: ohne QR-Analyse
             Log.i(TAG, "Ohne QR-Analyse gebunden: ${e.message}")
@@ -827,7 +829,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             }
         }
         camera = cam
-        foto = if (modus == Modus.ZEITRAFFER || modus == Modus.PANO) null else capture
+        foto = if (modus == Modus.ZEITRAFFER || modus == Modus.PANO || mitVideo) null else capture
         panoKamera = cam
         this.video = if (video || mitVideo) videoCapture else null
         this.analyse = analyse

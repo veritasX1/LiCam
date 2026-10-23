@@ -13,10 +13,8 @@ import kotlin.random.Random
 
 /**
  * Eigener Auslöserklick (Olaf 23.10., bda9d7f7: „ja, eigenen klick nachbauen“): kein aufgenommener Apple-Ton, sondern
- * hier erzeugt – zwei kurze Anschläge wie ein Verschluss, der auf- und zugeht (≈ 55 ms Abstand), jeder aus
- * bandbegrenztem Rauschen mit kurzem Resonanzton und schnellem Abklingen; der zweite kräftiger mit leisem tiefem Schlag.
- * Werte nach Gehör geschätzt, Michelle vergleicht am Gerät mit dem iPhone. Im Lautlos-/Vibrationsmodus still, außer wo
- * das Land den Ton vorschreibt.
+ * hier aus Rauschen erzeugt, nach Michelles Zeit- und Klangmessung am Vergleichston (siehe [klang]). Im
+ * Lautlos-/Vibrationsmodus still, außer wo das Land den Ton vorschreibt.
  */
 class Ausloeserklick(private val context: Context) {
     private val rate = 48_000
@@ -52,41 +50,77 @@ class Ausloeserklick(private val context: Context) {
         return track
     }
 
-    /** 130 ms Klang als 16-bit-PCM. */
+    /**
+     * ≈ 330 ms nach Michelles Messung am Vergleichston (bda9d7f7, 18:54): zwei Ereignisse 140 ms versetzt („tschk-tschk“),
+     * je harter Anschlag (< 2 ms), Rasseln aus Einzelticks im Abstand 8–15 ms, stärkster Schlag nach 78 ms, leiser
+     * Rauschausklang. Klang: Rauschen durch drei Bandpässe – 1,7–2,9 kHz, 4,3 kHz und der Schwerpunkt des Ereignisses
+     * (4,4 bzw. 6,1 kHz) –, also metallisch-hell.
+     */
     private fun klang(): ShortArray {
-        val n = (rate * 0.13).toInt()
-        val out = FloatArray(n)
-        val zufall = Random(7)
-        anschlag(out, beginn = 0.000, laut = 0.55f, resonanz = 2600.0, rauschMitte = 3400.0, abklingMs = 4.0, zufall = zufall, schlag = 0f)
-        anschlag(out, beginn = 0.055, laut = 0.85f, resonanz = 1700.0, rauschMitte = 2400.0, abklingMs = 7.0, zufall = zufall, schlag = 0.3f)
+        val n = (rate * 0.33).toInt()
+        val anregung = FloatArray(n)
+        val zufall = Random(11)
+        ereignis(anregung, 0.000, zufall)
+        ereignis(anregung, 0.140, zufall)
+        // Klangfarbe getrennt je Ereignis wäre genauer; gemeinsame Bänder plus je eigener Schwerpunkt reichen fürs Ohr
+        val tief = bandpass(anregung, 2300.0, 1.1)
+        val mitte = bandpass(anregung, 4300.0, 2.0)
+        val hoch1 = bandpass(anregung, 4400.0, 1.4)
+        val hoch2 = bandpass(anregung, 6100.0, 1.4)
+        val grenze = (0.14 * rate).toInt()
+        val out = FloatArray(n) { i -> 0.55f * tief[i] + 0.45f * mitte[i] + 0.5f * (if (i < grenze) hoch1[i] else hoch2[i]) }
         val spitze = out.maxOf { kotlin.math.abs(it) }.coerceAtLeast(1e-3f)
         return ShortArray(n) { i -> (out[i] / spitze * 0.9f * Short.MAX_VALUE).toInt().toShort() }
     }
 
-    private fun anschlag(
-        out: FloatArray, beginn: Double, laut: Float, resonanz: Double, rauschMitte: Double,
-        abklingMs: Double, zufall: Random, schlag: Float,
-    ) {
-        val start = (beginn * rate).toInt()
-        // Bandpass (Biquad, RBJ) für das Rauschen
-        val w0 = 2 * PI * rauschMitte / rate
-        val q = 1.4
+    /** Hüllkurve eines Verschlussereignisses als Rauschimpulse in [out] ab [beginn] s. */
+    private fun ereignis(out: FloatArray, beginn: Double, zufall: Random) {
+        fun stoss(t: Double, laut: Float, abklingMs: Double, laengeMs: Double = 6.0) {
+            val start = ((beginn + t) * rate).toInt()
+            val laenge = (laengeMs / 1000 * rate).toInt()
+            for (i in 0 until laenge) {
+                val k = start + i
+                if (k !in out.indices) break
+                val ms = i * 1000.0 / rate
+                val huelle = (1 - exp(-ms / 0.3)) * exp(-ms / abklingMs)
+                out[k] += (laut * huelle * zufall.nextDouble(-1.0, 1.0)).toFloat()
+            }
+        }
+        // harter Anschlag
+        stoss(0.0, 0.9f, 1.6, 8.0)
+        // Rasseln: Einzelticks alle 8–15 ms, langsam lauter bis zum zweiten Schlag
+        var t = 0.010
+        while (t < 0.074) {
+            val anteil = (t / 0.078).toFloat()
+            stoss(t, 0.35f + 0.3f * anteil, 0.9, 4.0)
+            t += 0.008 + zufall.nextDouble() * 0.007
+        }
+        // stärkster Schlag nach 78 ms, zwei Nachschläge
+        stoss(0.078, 1.0f, 1.8, 9.0)
+        stoss(0.084, 0.6f, 1.2, 5.0)
+        stoss(0.090, 0.45f, 1.0, 5.0)
+        // leiser Rauschausklang
+        val start = ((beginn + 0.095) * rate).toInt()
+        val laenge = (0.03 * rate).toInt()
+        for (i in 0 until laenge) {
+            val k = start + i
+            if (k !in out.indices) break
+            out[k] += (0.13f * exp(-i * 1000.0 / rate / 12.0) * zufall.nextDouble(-1.0, 1.0)).toFloat()
+        }
+    }
+
+    /** Bandpass (Biquad nach RBJ, konstante Spitze 0 dB). */
+    private fun bandpass(ein: FloatArray, mitteHz: Double, q: Double): FloatArray {
+        val w0 = 2 * PI * mitteHz / rate
         val alpha = sin(w0) / (2 * q)
         val b0 = alpha; val b2 = -alpha
         val a0 = 1 + alpha; val a1 = -2 * kotlin.math.cos(w0); val a2 = 1 - alpha
         var x1 = 0.0; var x2 = 0.0; var y1 = 0.0; var y2 = 0.0
-        val laenge = (rate * 0.06).toInt()
-        for (i in 0 until laenge) {
-            val k = start + i
-            if (k >= out.size) break
-            val t = i.toDouble() / rate
-            val huelle = exp(-t * 1000 / abklingMs) * (1 - exp(-t * 1000 / 0.15))
-            val x = zufall.nextDouble(-1.0, 1.0)
+        return FloatArray(ein.size) { i ->
+            val x = ein[i].toDouble()
             val y = (b0 * x + b2 * x2 - a1 * y1 - a2 * y2) / a0
             x2 = x1; x1 = x; y2 = y1; y1 = y
-            val ton = sin(2 * PI * resonanz * t) * exp(-t * 1000 / (abklingMs * 1.5))
-            val tief = sin(2 * PI * 170 * t) * exp(-t * 1000 / 14.0) * schlag
-            out[k] += (laut * (1.6 * y * huelle + 0.35 * ton + tief)).toFloat()
+            y.toFloat()
         }
     }
 }

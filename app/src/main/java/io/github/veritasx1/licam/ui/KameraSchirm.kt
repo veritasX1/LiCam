@@ -221,7 +221,9 @@ private fun KameraInhalt(
         z.menue = true
     }
     // Zurück schließt zuerst das Menü, nicht die App (Michelle 0.1.0, K3)
-    androidx.activity.compose.BackHandler(enabled = z.menue) { z.menue = false }
+    // z.menue wird nur in kleinen eigenen Bereichen gelesen: im Körper von KameraInhalt setzte jedes Öffnen die ganze
+    // Kameraoberfläche neu zusammen (Michelles Mitschnitt 0.8.35: 25–41 ms je Menüwechsel)
+    Lesen({ z.menue }) { offen -> androidx.activity.compose.BackHandler(enabled = offen) { z.menue = false } }
     // Kein schwarzer Grund hier: darunter liegt der Sucher als eigene View, schwarz ist der Fenstergrund (MainActivity)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val breite = maxWidth
@@ -499,17 +501,18 @@ private fun KameraInhalt(
         // ---------- unten ----------
         // Unter dem offenen Werkzeugblatt ist am iPhone nichts zu sehen (Michelle 0.8.20: Auslöser, Moduskapsel und
         // Miniatur schienen scharf durch das Blatt)
-        val unten by animateFloatAsState(if (z.menue) 0f else 1f, tween(160), label = "unten")
+        val unten = remember { Animatable(1f) }
+        LaunchedEffect(Unit) { androidx.compose.runtime.snapshotFlow { z.menue }.collect { unten.animateTo(if (it) 0f else 1f, tween(160)) } }
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .graphicsLayer { alpha = unten }
+                .graphicsLayer { alpha = unten.value }
                 .navigationBarsPadding()
                 .padding(bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            kamera.qrText?.takeIf { kamera.modus == Modus.FOTO && !z.menue }?.let { QrKapsel(it) }
+            Lesen({ z.menue }) { offen -> kamera.qrText?.takeIf { kamera.modus == Modus.FOTO && !offen }?.let { QrKapsel(it) } }
             if (kamera.modus == Modus.PORTRAET && !aufnahmeLaeuft) {
                 // K17 Beta (Michelle 9a5a9c6a): Grenzen stehen in der Hilfe; hier nur der Hinweis
                 BasicText(
@@ -564,16 +567,18 @@ private fun KameraInhalt(
             }
         }
 
-        Werkzeugmenue(
-            offen = z.menue,
-            kamera = kamera,
-            timer = z.timer,
-            setzeTimer = { z.timer = it },
-            schliessen = { z.menue = false; z.bearbeiten = false },
-            zuEinstellungen = { z.menue = false; zuEinstellungen() },
-            einstellungen = einstellungen,
-            bearbeitenStart = z.bearbeiten,
-        )
+        Lesen({ z.menue to z.bearbeiten }) { (offen, bearbeitenStart) ->
+            Werkzeugmenue(
+                offen = offen,
+                kamera = kamera,
+                timer = z.timer,
+                setzeTimer = { z.timer = it },
+                schliessen = { z.menue = false; z.bearbeiten = false },
+                zuEinstellungen = { z.menue = false; zuEinstellungen() },
+                einstellungen = einstellungen,
+                bearbeitenStart = bearbeitenStart,
+            )
+        }
     }
 
     // Helligkeit des Suchers alle 1,5 s: dunkel → Nachtmodus wird angeboten (mit Abstand gegen Flackern)
@@ -1247,3 +1252,9 @@ private fun PanoFuehrung(kamera: Kamera) {
 
 /** Hauptobjektiv als 24, 28 und 35 mm (K13, Michelle: digitaler Ausschnitt 1,0 / 1,17 / 1,46). */
 private val BRENNWEITEN = listOf(1f to 24, 1.17f to 28, 1.46f to 35)
+
+/** Liest [wert] in einem eigenen Neuzusammensetz-Bereich: ändert er sich, wird nur [inhalt] neu zusammengesetzt. */
+@Composable
+private fun <T> Lesen(wert: () -> T, inhalt: @Composable (T) -> Unit) {
+    inhalt(wert())
+}

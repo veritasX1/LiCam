@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
@@ -103,13 +104,17 @@ fun Werkzeugmenue(
         )
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        // Das Blatt bleibt zusammengesetzt und wird nur ein- und ausgeblendet (Michelle 0.8.26: jedes Öffnen baute alle
-        // Glasknöpfe samt Pinseln neu auf, Menü 23 % Ruckler, Slow UI 52). Zu = Größe 0, dann fängt es keine Tipps.
+        // Das Blatt bleibt zusammengesetzt und in voller Größe; geschlossen liegt es nur weit außerhalb des Bildschirms
+        // (Michelle 0.8.35: mit Größe 0 vermaß das Öffnen alles neu und baute jede Glasebene neu auf – Menü 23 %,
+        // Slow UI 27). Ein Platzierungswechsel kostet weder Messen noch Neuaufbau; draußen fängt es keine Tipps.
         val sichtbar by androidx.compose.animation.core.animateFloatAsState(if (offen) 1f else 0f, tween(if (offen) 220 else 180), label = "blatt")
         val zu by remember(offen) { androidx.compose.runtime.derivedStateOf { !offen && sichtbar == 0f } }
         Box(
             Modifier
-                .then(if (zu) Modifier.size(0.dp) else Modifier)
+                .layout { messbar, grenzen ->
+                    val p = messbar.measure(grenzen)
+                    layout(p.width, p.height) { p.place(0, if (zu) 100_000 else 0) }
+                }
                 .graphicsLayer { alpha = sichtbar; translationY = (1f - sichtbar) * size.height / 3f },
         ) {
             Column(

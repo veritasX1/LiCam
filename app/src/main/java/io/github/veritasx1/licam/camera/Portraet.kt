@@ -97,6 +97,7 @@ object Portraet {
                     }
                 }
             }.forEach { it.get() }
+            if (Messschalter.portraetSgm) sgm(wuerfel, anzahl, w, h, ref)
             val best = FloatArray(w * h) { Float.MAX_VALUE }
             val versatz = FloatArray(w * h)
             for (i in 0 until w * h) {
@@ -223,6 +224,68 @@ object Portraet {
         val fy = (fokusY * h).roundToInt().coerceIn(0, h - 1)
         val fokus = median(fein, w, h, fx, fy, max(2, w / 24))
         return Tiefe(w, h, fein, fokus)
+    }
+
+    /**
+     * Semi-Global Matching (Hirschmüller 2008, Michelles Recherche): Kosten je Versatz entlang 8 Richtungen aufsummiert,
+     * kleine Versatzsprünge kosten [P1], große [P2] – an Helligkeitskanten des Hauptbilds weniger, dort dürfen Tiefen
+     * springen. Glättet entlang von Flächen statt nur im 7 × 7-Fenster (Michelle 0.8.63: Schlieren und Doppelkanten an
+     * den Regalpfosten, blaue Flasche scharf zwischen weichen Nachbarn). Schreibt das Ergebnis in [c] zurück.
+     */
+    internal fun sgm(c: Array<FloatArray>, n: Int, w: Int, h: Int, bild: FloatArray) {
+        // P2 ≈ Kosten eines Fehlvergleichs bei normierter Helligkeit (Hirschmüller); Unit-Test PortraetSgmTest: verrauschte
+        // Stufe 29 % → 3 % Fehler, Kante bleibt, glatter Streifen wird gefüllt
+        val p1 = 0.06f
+        val p2 = 0.5f
+        val richtungen = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1, 1 to 1, -1 to -1, 1 to -1, -1 to 1)
+        val summen = richtungen.chunked(2).map { paar ->
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                val s = FloatArray(w * h * n)
+                // nur zwei Zeilen Pfadkosten: der Vorgänger liegt in derselben oder der vorigen Zeile
+                var vorher = FloatArray(w * n)
+                var jetzt = FloatArray(w * n)
+                for ((dx, dy) in paar) {
+                    val ys = if (dy >= 0) 0 until h else h - 1 downTo 0
+                    for (y in ys) {
+                        val xs = if (dx >= 0) 0 until w else w - 1 downTo 0
+                        for (x in xs) {
+                            val i = y * w + x
+                            val o = x * n
+                            val px = x - dx
+                            val py = y - dy
+                            if (px !in 0 until w || py !in 0 until h) {
+                                for (d in 0 until n) jetzt[o + d] = c[d][i]
+                            } else {
+                                val zeile = if (dy == 0) jetzt else vorher
+                                val po = px * n
+                                var minVor = Float.MAX_VALUE
+                                for (d in 0 until n) if (zeile[po + d] < minVor) minVor = zeile[po + d]
+                                val sprung = maxOf(p1 * 1.5f, p2 / (1f + 4f * abs(bild[i] - bild[py * w + px])))
+                                for (d in 0 until n) {
+                                    var v = zeile[po + d]
+                                    if (d > 0) v = minOf(v, zeile[po + d - 1] + p1)
+                                    if (d < n - 1) v = minOf(v, zeile[po + d + 1] + p1)
+                                    v = minOf(v, minVor + sprung)
+                                    jetzt[o + d] = c[d][i] + v - minVor
+                                }
+                            }
+                            val so = i * n
+                            for (d in 0 until n) s[so + d] += jetzt[o + d]
+                        }
+                        val t = vorher; vorher = jetzt; jetzt = t
+                    }
+                }
+                s
+            }
+        }.map { it.get() }
+        for (i in 0 until w * h) {
+            val so = i * n
+            for (d in 0 until n) {
+                var v = 0f
+                for (s in summen) v += s[so + d]
+                c[d][i] = v
+            }
+        }
     }
 
     private fun normieren(f: FloatArray) {

@@ -387,8 +387,13 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         val zweiEv = (2f / schritt).roundToInt()
         // f0faeb77: zuerst das normal belichtete Bild ohne Umstellen (der Augenblick des Tipps), dann −2 und +2 EV.
         // Verrechnet wird in der Reihenfolge −2/0/+2 (Mehrbild richtet auf das mittlere aus).
-        val reihe: List<Int?> = if (nacht) List(4) { null }
-        else listOf(null, -zweiEv, zweiEv).map { e -> e?.let { (belichtung + it).coerceIn(belichtungMin, belichtungMax) } }
+        val einEv = (1f / schritt).roundToInt()
+        val reihe: List<Int?> = when {
+            nacht -> List(4) { null }
+            Messschalter.hdrReihe -> listOf(null, -zweiEv, zweiEv).map { e -> e?.let { (belichtung + it).coerceIn(belichtungMin, belichtungMax) } }
+            // ab Werk ein Bild bei −1 EV, Rest rechnerisch (Mehrbild.hdrAusEinem)
+            else -> listOf((belichtung - einEv).coerceIn(belichtungMin, belichtungMax))
+        }
         val vorher = belichtung
         // Ohne Blitz: mit „Automatisch“ lief vor jeder Einzelaufnahme die Vorblitz-Messung (AE-Precapture)
         val blitzVorher = capture.flashMode
@@ -415,6 +420,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 mehrbildFertig = -1
                 rechnet++
                 val geordnet = if (!nacht && bilder.size == 3) listOf(bilder[1], bilder[0], bilder[2]) else bilder
+                mehrbildGesamt = 0
                 verrechnen(geordnet, nacht, drehungBild, ausgeloest, zuschnitt)
                 if (vorgemerkt > 0) { vorgemerkt--; haupt.execute { foto() } }
                 return
@@ -469,7 +475,13 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     private fun verrechnen(bilder: List<ByteArray>, nacht: Boolean, drehungBild: Int, ausgeloest: Long, zuschnitt: android.graphics.RectF?) {
         rechenArbeiter.execute {
             val tRechnen = android.os.SystemClock.elapsedRealtime()
-            val bild = runCatching { if (nacht) Mehrbild.nacht(bilder) else Mehrbild.hdr(bilder) }
+            val bild = runCatching {
+                when {
+                    nacht -> Mehrbild.nacht(bilder)
+                    bilder.size == 1 -> Mehrbild.hdrAusEinem(bilder[0])
+                    else -> Mehrbild.hdr(bilder)
+                }
+            }
                 .onFailure { Log.w(TAG, "Mehrbild nicht verrechnet", it) }.getOrNull()
                 ?.let { b -> zuschneiden(b, zuschnitt) }
             // Notfalls das mittlere Bild unverändert sichern – nie eine Aufnahme verlieren
@@ -947,6 +959,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             }
         }
         camera = cam
+        if (pk != null) portraetWaechter(cam)
         foto = if (modus == Modus.ZEITRAFFER || modus == Modus.PANO || mitVideo) null else capture
         panoKamera = cam
         this.video = if (video || mitVideo) videoCapture else null
@@ -1128,6 +1141,29 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 haupt.execute { fehler = e.message }
             }
         })
+    }
+
+    /**
+     * Porträt liefert auf manchen Geräten mit dem Weitwinkelstrom keine Bilder (Olaf am g84, 0.8.24: „als du die
+     * tiefe offen hattest wurde das kamerabild nicht mehr aktualisiert“). Kommen 3 s nach dem Binden keine Sucherbilder
+     * an, erst ohne Weitwinkel neu binden, dann Porträt ganz abschalten und zurück zu Foto.
+     */
+    private fun portraetWaechter(gebunden: Camera) {
+        val vorher = glasProzessor.bildNr
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (camera !== gebunden || modus != Modus.PORTRAET) return@postDelayed
+            val bilder = glasProzessor.bildNr - vorher
+            Log.i(TEMPO, "Porträt-Wächter: $bilder Sucherbilder in 3 s (ohne Weitwinkel: $portraetOhneWeit)")
+            if (bilder > 5 || !Messschalter.glaseffekt) return@postDelayed
+            if (!portraetOhneWeit) {
+                portraetOhneWeit = true
+            } else {
+                portraetKamera = null
+                modus = Modus.FOTO
+            }
+            fehler = context.getString(io.github.veritasx1.licam.R.string.portrait_failed)
+            binden()
+        }, 3000)
     }
 
     /**

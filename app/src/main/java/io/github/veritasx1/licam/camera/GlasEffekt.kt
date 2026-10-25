@@ -52,7 +52,8 @@ class GlasProzessor : SurfaceProcessor {
      */
     @Volatile var helligkeit = -1f
         private set
-    private var bildNr = 0
+    @Volatile var bildNr = 0
+        private set
     private var fbo = 0
     private val pixel: ByteBuffer = ByteBuffer.allocateDirect(16 * 16 * 4).order(ByteOrder.nativeOrder())
 

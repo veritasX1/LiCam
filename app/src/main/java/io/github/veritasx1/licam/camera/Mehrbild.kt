@@ -25,12 +25,38 @@ object Mehrbild {
 
     fun nacht(jpegs: List<ByteArray>): Bitmap? = zusammen(jpegs, nacht = true)
 
+    /**
+     * HDR aus einem leicht unterbelichteten Bild (f0faeb77, Michelles Recherche: Apple/HDR+ mischen synthetische
+     * Belichtungen statt einer Belichtungsreihe): aus −1 EV entstehen rechnerisch 0 und +1 EV (im Gamma-Raum ×2^(1/2,2)
+     * je Blende), dann dieselbe Mertens-Mischung. So schnell wie ein Foto, ohne Geisterbilder; Lichter bleiben, Schatten
+     * werden gehoben (rauschen etwas mehr als mit echter Reihe).
+     */
+    fun hdrAusEinem(jpeg: ByteArray): Bitmap? {
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val basis = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
+        fun heller(blenden: Float): Bitmap {
+            val k = Math.pow(2.0, blenden / 2.2).toFloat()
+            val aus = Bitmap.createBitmap(basis.width, basis.height, Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(aus).drawBitmap(basis, 0f, 0f, android.graphics.Paint().apply {
+                colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(k, k, k, 1f) })
+            })
+            return aus
+        }
+        val bilder = listOf(basis, heller(1f), heller(2f))
+        android.util.Log.i("LiCam-Tempo", "HDR aus einem Bild: entpackt + 2 Belichtungen in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+        return zusammenBilder(bilder, nacht = false)
+    }
+
     private fun zusammen(jpegs: List<ByteArray>, nacht: Boolean): Bitmap? {
         if (jpegs.isEmpty()) return null
         val tStart = android.os.SystemClock.elapsedRealtime()
         val bilder = jpegs.mapNotNull { BitmapFactory.decodeByteArray(it, 0, it.size, BitmapFactory.Options().apply { inMutable = false }) }
         if (bilder.isEmpty()) return null
         android.util.Log.i("LiCam-Tempo", "Mehrbild: ${bilder.size} JPEG entpackt in ${android.os.SystemClock.elapsedRealtime() - tStart} ms")
+        return zusammenBilder(bilder, nacht)
+    }
+
+    private fun zusammenBilder(bilder: List<Bitmap>, nacht: Boolean): Bitmap? {
         val b = bilder.minOf { it.width }
         val h = bilder.minOf { it.height }
         val referenz = bilder.size / 2

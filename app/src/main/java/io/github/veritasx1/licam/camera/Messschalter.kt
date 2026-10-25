@@ -16,6 +16,8 @@ object Messschalter {
     var glasSigma = 1.25f
     var glasSaettigung = 1.5f
     var hochaufloesend = true
+    /** HDR als echte Belichtungsreihe −2/0/+2 (langsam, für starkes Gegenlicht) statt aus einem −1-EV-Bild. */
+    var hdrReihe = false
     var sucherBreite = 0
     var bildrate = 0
 
@@ -25,10 +27,11 @@ object Messschalter {
         if (e.containsKey("glaseffekt")) glaseffekt = e.getBoolean("glaseffekt")
         if (e.containsKey("glassigma")) glasSigma = e.getFloat("glassigma")
         if (e.containsKey("glassaettigung")) glasSaettigung = e.getFloat("glassaettigung")
+        if (e.containsKey("hdrreihe")) hdrReihe = e.getBoolean("hdrreihe")
         if (e.containsKey("hochaufloesend")) hochaufloesend = e.getBoolean("hochaufloesend")
         if (e.containsKey("sucherbreite")) sucherBreite = e.getInt("sucherbreite")
         if (e.containsKey("bildrate")) bildrate = e.getInt("bildrate")
     }
 
-    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, sucherbreite=$sucherBreite, bildrate=$bildrate)"
+    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, hdrreihe=$hdrReihe, sucherbreite=$sucherBreite, bildrate=$bildrate)"
 }

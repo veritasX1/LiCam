@@ -114,6 +114,64 @@ object KlickSynthese {
         return ShortArray(n) { i -> (out[i] / s * 0.89 * 32767).toInt().toShort() }
     }
 
+    /**
+     * Synthetischer Nachbau des Platzhalter-Klicks (bda9d7f7; Olaf: „aber von mir aus baut ihn nach“): nur Kennwerte
+     * gemessen (Hülle je 2 ms, Schwerpunkt je Abschnitt), keine Proben übernommen. Heller, mehrteiliger Verschluss ≈ 130 ms:
+     * Anschlag, Prellen bei 12/20 ms, Tick, Vorschlag und Hauptschlag bei 48–52 ms, Tick bei 74 ms, Ausklang. Gleiche
+     * Rechnung wie ~/Team/Claude/licam/klick_nachbau_sfx.py (Hörprobe licam-klick-nachbau-sfx.wav): Hülle im Mittel
+     * 0,024 daneben, Schwerpunkte je Abschnitt höchstens 9 %.
+     */
+    fun platzhalterNachbau(): ShortArray {
+        // (Beginn ms, Spitze, Mitte Hz, Güte, Abklingen ms, Dauer ms)
+        val schlaege = listOf(
+            doubleArrayOf(0.0, 1.00, 7600.0, 0.9, 1.2, 8.0),
+            doubleArrayOf(1.0, 0.32, 4600.0, 1.8, 4.5, 14.0),   // Nachklang des Anschlags, dunkler
+            doubleArrayOf(12.0, 0.45, 6200.0, 1.2, 0.9, 5.0),
+            doubleArrayOf(13.0, 0.20, 4700.0, 2.0, 3.0, 8.0),
+            doubleArrayOf(18.0, 0.20, 4700.0, 1.6, 0.8, 3.0),
+            doubleArrayOf(20.0, 0.45, 4700.0, 1.6, 1.4, 8.0),
+            doubleArrayOf(21.0, 0.22, 3900.0, 2.0, 5.0, 16.0),
+            doubleArrayOf(42.0, 0.15, 6800.0, 1.2, 0.8, 4.0),
+            doubleArrayOf(43.0, 0.08, 5600.0, 1.1, 3.0, 6.0),
+            doubleArrayOf(48.0, 0.33, 5800.0, 1.1, 0.7, 3.0),
+            doubleArrayOf(50.0, 0.90, 6000.0, 1.0, 1.6, 8.0),
+            doubleArrayOf(52.0, 0.88, 5600.0, 1.0, 1.8, 8.0),   // zweiter Gipfel des Hauptschlags
+            doubleArrayOf(54.0, 0.20, 3700.0, 2.0, 4.0, 14.0),
+            doubleArrayOf(74.0, 0.15, 3600.0, 1.6, 1.0, 5.0),
+            doubleArrayOf(75.0, 0.06, 3300.0, 2.0, 4.0, 10.0),
+        )
+        // (von ms, bis ms, Lautstärke am Anfang, am Ende, Mitte Hz, Güte)
+        val baender = listOf(
+            doubleArrayOf(28.0, 42.0, 0.07, 0.04, 6500.0, 0.9),
+            doubleArrayOf(60.0, 74.0, 0.06, 0.04, 3400.0, 1.8),
+            doubleArrayOf(80.0, 132.0, 0.04, 0.005, 3500.0, 1.6),
+        )
+        val n = (RATE * 0.16).toInt()
+        val out = DoubleArray(n)
+        val z = Zufall(2510L)
+        for (sch in schlaege) {
+            val m = (sch[5] * RATE / 1000).toInt()
+            val roh = DoubleArray(m) { i -> z.naechste() * exp(-i * 1000.0 / RATE / sch[4]) }
+            val y = biquad(roh, bandpass = true, f = sch[2], q = sch[3])
+            val s = y.maxOf { abs(it) }.takeIf { it > 0 } ?: 1.0
+            val a = (sch[0] * RATE / 1000).toInt()
+            for (i in y.indices) if (a + i < n) out[a + i] += sch[1] * y[i] / s
+        }
+        for (b in baender) {
+            val a = (b[0] * RATE / 1000).toInt()
+            val e = (b[1] * RATE / 1000).toInt()
+            val roh = DoubleArray(e - a) { z.naechste() }
+            val y = biquad(roh, bandpass = true, f = b[4], q = b[5])
+            val s = y.maxOf { abs(it) }.takeIf { it > 0 } ?: 1.0
+            for (i in y.indices) {
+                val anteil = i.toDouble() / maxOf(1, e - a - 1)
+                if (a + i < n) out[a + i] += (b[2] + (b[3] - b[2]) * anteil) * y[i] / s
+            }
+        }
+        val s = out.maxOf { abs(it) }.takeIf { it > 0 } ?: 1.0
+        return ShortArray(n) { i -> (out[i] / s * 0.85 * 32767).toInt().toShort() }
+    }
+
     private data class Sechs(val t: Double, val amp: Double, val f: Double, val q: Double, val tau: Double, val dauer: Double)
 
     /** Zufallsfolge wie die Seite: seed = (seed · 1664525 + 1013904223) mod 2³², Wert seed / 2³² · 2 − 1. */

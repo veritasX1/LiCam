@@ -55,7 +55,8 @@ class Ausloeserklick(private val context: Context) {
     }
 
     private fun erzeugen(): AudioTrack {
-        val pcm = KlickSynthese.vorlage()
+        // Release: synthetischer Nachbau des Platzhalters (bda9d7f7), statt der älteren Pixabay-Vorlage
+        val pcm = KlickSynthese.platzhalterNachbau()
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()

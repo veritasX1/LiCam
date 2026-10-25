@@ -24,6 +24,15 @@ import kotlin.math.sin
 enum class Symbol { MOND, MOND_AUS, HDR, STILE, BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN,
     HERZ, HERZ_VOLL, INFO, MEDIATHEK, BEARBEITEN }
 
+/** Strichgewicht je Symbol: Bedienelemente der Kamera Medium, Leisten der Fotoansicht Regular (Michelle, iOS 27). */
+private fun gewicht(symbol: Symbol): li.material.LiSymbolStrich.Gewicht = when (symbol) {
+    Symbol.ZURUECK -> li.material.LiSymbolStrich.Gewicht.SEMIBOLD
+    Symbol.SCHLIESSEN -> li.material.LiSymbolStrich.Gewicht.FETT
+    Symbol.TEILEN, Symbol.PAPIERKORB, Symbol.HERZ, Symbol.HERZ_VOLL, Symbol.INFO, Symbol.MEDIATHEK, Symbol.BEARBEITEN,
+    Symbol.ZAHNRAD, Symbol.PAUSE, Symbol.SCHLOSS -> li.material.LiSymbolStrich.Gewicht.REGULAR
+    else -> li.material.LiSymbolStrich.Gewicht.MEDIUM
+}
+
 @Composable
 fun SymbolBild(symbol: Symbol, modifier: Modifier = Modifier, groesse: Dp = 22.dp, farbe: Color = Color.White) {
     Canvas(modifier.size(groesse)) { zeichne(symbol, farbe) }
@@ -32,7 +41,12 @@ fun SymbolBild(symbol: Symbol, modifier: Modifier = Modifier, groesse: Dp = 22.d
 fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
     val e = size.minDimension / 24f
     fun p(x: Float, y: Float) = Offset(x * e, y * e)
-    val strich = Stroke(width = 1.8f * e, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    // Strich aus LiMaterial wie SF Symbols in iOS 27 (LiMail e0005801), statt überall 1,8/24; die Zeichnungen sind auf
+    // 1,8 als Grundstrich gebaut (× auf 2,2), [k] rechnet ihre Werte darauf um
+    val gewicht = gewicht(symbol)
+    val strichPx = maxOf(li.material.LiSymbolStrich.MIN_DP * density, size.minDimension * gewicht.anteil)
+    val k = strichPx / if (symbol == Symbol.SCHLIESSEN) 2.2f else 1.8f
+    val strich = Stroke(width = 1.8f * k, cap = StrokeCap.Round, join = StrokeJoin.Round)
     fun pfad(vararg punkte: Pair<Float, Float>, zu: Boolean = false) = Path().apply {
         punkte.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x * e, y * e) else lineTo(x * e, y * e) }
         if (zu) close()
@@ -41,12 +55,12 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
         Symbol.BLITZ, Symbol.BLITZ_AUS, Symbol.BLITZ_AUTO -> {
             val blitz = pfad(13.5f to 2f, 5f to 13.5f, 11f to 13.5f, 10f to 22f, 19f to 10f, 13f to 10f, zu = true)
             if (symbol == Symbol.BLITZ) drawPath(blitz, farbe, style = Fill) else drawPath(blitz, farbe, style = strich)
-            if (symbol == Symbol.BLITZ_AUS) drawLine(farbe, p(4f, 3f), p(20f, 21f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+            if (symbol == Symbol.BLITZ_AUS) drawLine(farbe, p(4f, 3f), p(20f, 21f), strokeWidth = 1.8f * k, cap = StrokeCap.Round)
             if (symbol == Symbol.BLITZ_AUTO) {
                 // kleines „A“ unten rechts wie das Symbol für Auto-Blitz (Michelle 0.1.0)
-                val a = Stroke(width = 1.6f * e, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val a = Stroke(width = 1.6f * k, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 drawPath(pfad(17f to 23f, 20f to 15f, 23f to 23f), farbe, style = a)
-                drawLine(farbe, p(18.2f, 20f), p(21.8f, 20f), strokeWidth = 1.4f * e)
+                drawLine(farbe, p(18.2f, 20f), p(21.8f, 20f), strokeWidth = 1.4f * k)
             }
         }
         Symbol.MOND, Symbol.MOND_AUS -> {
@@ -57,7 +71,7 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
                 op(this, aus, androidx.compose.ui.graphics.PathOperation.Difference)
             }
             drawPath(sichel, farbe, style = if (symbol == Symbol.MOND) Fill else strich)
-            if (symbol == Symbol.MOND_AUS) drawLine(farbe, p(4f, 3f), p(20f, 21f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+            if (symbol == Symbol.MOND_AUS) drawLine(farbe, p(4f, 3f), p(20f, 21f), strokeWidth = 1.8f * k, cap = StrokeCap.Round)
         }
         Symbol.HDR -> {
             // Kreis halb gefüllt: Helligkeitsumfang
@@ -80,13 +94,13 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
         Symbol.SCHLOSS -> {
             drawRoundRect(farbe, p(5f, 11f), Size(14f * e, 10f * e), CornerRadius(2.5f * e), style = Fill)
             drawArc(farbe, 180f, 180f, false, p(8f, 4f), Size(8f * e, 10f * e), style = strich)
-            drawLine(farbe, p(8f, 9f), p(8f, 11f), strokeWidth = 1.8f * e)
-            drawLine(farbe, p(16f, 9f), p(16f, 11f), strokeWidth = 1.8f * e)
+            drawLine(farbe, p(8f, 9f), p(8f, 11f), strokeWidth = 1.8f * k)
+            drawLine(farbe, p(16f, 9f), p(16f, 11f), strokeWidth = 1.8f * k)
         }
         Symbol.TIMER -> {
             drawCircle(farbe, 8.5f * e, p(12f, 13f), style = strich)
-            drawLine(farbe, p(12f, 13f), p(12f, 8.5f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
-            drawLine(farbe, p(10f, 2.5f), p(14f, 2.5f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+            drawLine(farbe, p(12f, 13f), p(12f, 8.5f), strokeWidth = 1.8f * k, cap = StrokeCap.Round)
+            drawLine(farbe, p(10f, 2.5f), p(14f, 2.5f), strokeWidth = 1.8f * k, cap = StrokeCap.Round)
         }
         Symbol.FORMAT -> {
             drawRoundRect(farbe, p(4f, 6f), Size(16f * e, 12f * e), CornerRadius(2f * e), style = strich)
@@ -98,14 +112,14 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
             for (i in 0 until 8) {
                 val w = Math.toRadians(i * 45.0)
                 drawLine(farbe, p(12f + 6.5f * cos(w).toFloat(), 12f + 6.5f * sin(w).toFloat()),
-                    p(12f + 9f * cos(w).toFloat(), 12f + 9f * sin(w).toFloat()), strokeWidth = 1.6f * e, cap = StrokeCap.Round)
+                    p(12f + 9f * cos(w).toFloat(), 12f + 9f * sin(w).toFloat()), strokeWidth = 1.6f * k, cap = StrokeCap.Round)
             }
         }
         Symbol.ZAHNRAD -> {
             drawCircle(farbe, 6.5f * e, p(12f, 12f), style = strich)
             drawCircle(farbe, 2.5f * e, p(12f, 12f), style = strich)
             for (i in 0 until 8) rotate(i * 45f, p(12f, 12f)) {
-                drawLine(farbe, p(12f, 2.5f), p(12f, 5.5f), strokeWidth = 2.6f * e, cap = StrokeCap.Round)
+                drawLine(farbe, p(12f, 2.5f), p(12f, 5.5f), strokeWidth = 2.6f * k, cap = StrokeCap.Round)
             }
         }
         Symbol.QR -> {
@@ -123,18 +137,18 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
         }
         Symbol.TEILEN -> {
             drawPath(pfad(8f to 9f, 5f to 9f, 5f to 21f, 19f to 21f, 19f to 9f, 16f to 9f), farbe, style = strich)
-            drawLine(farbe, p(12f, 2.5f), p(12f, 14f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+            drawLine(farbe, p(12f, 2.5f), p(12f, 14f), strokeWidth = 1.8f * k, cap = StrokeCap.Round)
             drawPath(pfad(8.5f to 6f, 12f to 2.5f, 15.5f to 6f), farbe, style = strich)
         }
         Symbol.PAPIERKORB -> {
-            drawLine(farbe, p(4f, 6f), p(20f, 6f), strokeWidth = 1.8f * e, cap = StrokeCap.Round)
+            drawLine(farbe, p(4f, 6f), p(20f, 6f), strokeWidth = 1.8f * k, cap = StrokeCap.Round)
             drawPath(pfad(9f to 6f, 9.5f to 3.5f, 14.5f to 3.5f, 15f to 6f), farbe, style = strich)
             drawPath(pfad(6f to 6f, 7f to 21f, 17f to 21f, 18f to 6f), farbe, style = strich)
         }
         Symbol.ZURUECK -> drawPath(pfad(15f to 4f, 7f to 12f, 15f to 20f), farbe, style = Stroke(2.4f * e, cap = StrokeCap.Round, join = StrokeJoin.Round))
         Symbol.SCHLIESSEN -> {
-            drawLine(farbe, p(6f, 6f), p(18f, 18f), strokeWidth = 2.2f * e, cap = StrokeCap.Round)
-            drawLine(farbe, p(18f, 6f), p(6f, 18f), strokeWidth = 2.2f * e, cap = StrokeCap.Round)
+            drawLine(farbe, p(6f, 6f), p(18f, 18f), strokeWidth = 2.2f * k, cap = StrokeCap.Round)
+            drawLine(farbe, p(18f, 6f), p(6f, 18f), strokeWidth = 2.2f * k, cap = StrokeCap.Round)
         }
         Symbol.HAKEN -> drawPath(pfad(5f to 12.5f, 10f to 17.5f, 19f to 6.5f), farbe, style = Stroke(2.4f * e, cap = StrokeCap.Round, join = StrokeJoin.Round))
         // Fotoansicht wie iOS 27 (6612d395): Favorit, Info, Mediathek, Bearbeiten

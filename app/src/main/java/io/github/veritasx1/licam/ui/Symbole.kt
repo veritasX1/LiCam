@@ -21,7 +21,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Eigene Linienzeichnungen im Stil der SF Symbols (nichts von Apple übernommen), auf ein 24er-Raster gezeichnet. */
-enum class Symbol { MOND, MOND_AUS, HDR, STILE, BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN }
+enum class Symbol { MOND, MOND_AUS, HDR, STILE, BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN,
+    HERZ, HERZ_VOLL, INFO, MEDIATHEK, BEARBEITEN }
 
 @Composable
 fun SymbolBild(symbol: Symbol, modifier: Modifier = Modifier, groesse: Dp = 22.dp, farbe: Color = Color.White) {
@@ -136,5 +137,35 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
             drawLine(farbe, p(18f, 6f), p(6f, 18f), strokeWidth = 2.2f * e, cap = StrokeCap.Round)
         }
         Symbol.HAKEN -> drawPath(pfad(5f to 12.5f, 10f to 17.5f, 19f to 6.5f), farbe, style = Stroke(2.4f * e, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // Fotoansicht wie iOS 27 (6612d395): Favorit, Info, Mediathek, Bearbeiten
+        Symbol.HERZ, Symbol.HERZ_VOLL -> {
+            val herz = Path().apply {
+                moveTo(12f * e, 20.5f * e)
+                cubicTo(4f * e, 15f * e, 2.5f * e, 11f * e, 2.5f * e, 8.5f * e)
+                cubicTo(2.5f * e, 5.5f * e, 4.8f * e, 3.5f * e, 7.3f * e, 3.5f * e)
+                cubicTo(9.3f * e, 3.5f * e, 11f * e, 4.7f * e, 12f * e, 6.5f * e)
+                cubicTo(13f * e, 4.7f * e, 14.7f * e, 3.5f * e, 16.7f * e, 3.5f * e)
+                cubicTo(19.2f * e, 3.5f * e, 21.5f * e, 5.5f * e, 21.5f * e, 8.5f * e)
+                cubicTo(21.5f * e, 11f * e, 20f * e, 15f * e, 12f * e, 20.5f * e)
+                close()
+            }
+            if (symbol == Symbol.HERZ_VOLL) drawPath(herz, farbe) else drawPath(herz, farbe, style = strich)
+        }
+        Symbol.INFO -> {
+            drawCircle(farbe, 9.5f * e, p(12f, 12f), style = strich)
+            drawLine(farbe, p(12f, 11f), p(12f, 17f), strokeWidth = strich.width, cap = StrokeCap.Round)
+            drawCircle(farbe, 1.2f * e, p(12f, 7.5f))
+        }
+        Symbol.MEDIATHEK -> {   // zwei Bilder übereinander
+            drawRoundRect(farbe, p(3f, 7f), Size(15f * e, 13f * e), CornerRadius(2.5f * e), style = strich)
+            drawPath(pfad(7f to 4f, 18.5f to 4f, 21f to 6.5f, 21f to 16f), farbe, style = strich)
+            drawPath(pfad(3.5f to 17f, 8f to 12.5f, 11f to 15.5f, 13.5f to 13f, 17.5f to 17f), farbe, style = strich)
+        }
+        Symbol.BEARBEITEN -> {   // drei Regler
+            listOf(6f to 9f, 12f to 15f, 18f to 7f).forEach { (y, knopf) ->
+                drawLine(farbe, p(3.5f, y), p(20.5f, y), strokeWidth = strich.width, cap = StrokeCap.Round)
+                drawCircle(farbe, 2.2f * e, p(knopf, y))
+            }
+        }
     }
 }

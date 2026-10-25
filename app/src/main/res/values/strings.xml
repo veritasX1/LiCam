@@ -84,4 +84,17 @@
     <string name="tool_night">Nachtmodus</string>
     <string name="tool_hdr">HDR</string>
     <string name="hold_still">Ruhig halten</string>
+    <string name="viewer_library">Mediathek</string>
+    <string name="viewer_more">Mehr</string>
+    <string name="viewer_favorite">Favorit</string>
+    <string name="viewer_info">Info</string>
+    <string name="viewer_edit">Bearbeiten</string>
+    <string name="viewer_today">Heute</string>
+    <string name="viewer_yesterday">Gestern</string>
+    <string name="viewer_open_in">In anderer App öffnen</string>
+    <string name="viewer_info_camera">Kamera</string>
+    <string name="viewer_info_size">Größe</string>
+    <string name="viewer_info_exposure">Belichtung</string>
+    <string name="viewer_info_place">Ort</string>
+    <string name="viewer_info_none">Keine Angaben</string>
 </resources>

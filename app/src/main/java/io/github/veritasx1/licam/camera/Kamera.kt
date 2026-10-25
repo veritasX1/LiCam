@@ -304,6 +304,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         modus = neu
         einstellungen.letzterModus = neu
         qrText = null
+        spotBeenden(zuruecksetzen = true)
         // Neubinden nicht im Wisch: der Modus wechselt sofort und die Kapsel federt, gebunden wird danach (Michelles
         // Mitschnitt 0.8.39: ein Moduswechsel blockierte den UI-Faden 473 ms im Touch-Handler); schnelles Weiterwischen
         // ergibt eine Bindung
@@ -384,7 +385,72 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (i == belichtung) return
         belichtung = i
         einstellungen.letzteBelichtung = i
-        camera?.cameraControl?.setExposureCompensationIndex(i)
+        belichtungAnwenden()
+    }
+
+    // ---------- Belichtung beim Antippen, fortlaufend (dff314f9) ----------
+    /** Ausgleich aus der Punktmessung (Stufen), kommt zur Belichtung des Nutzers (Sonne) hinzu. */
+    private var spotAusgleich = 0
+    /** HDR+: der Puffer liegt so viele Stufen unter der Belichtung. */
+    private var hdrMinusJetzt = 0
+    private var spotAktiv = false
+    private val spotHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Belichtungskorrektur = Nutzer (Sonne) + Punktausgleich − HDR-Unterbelichtung. */
+    private fun belichtungAnwenden() {
+        val cam = camera ?: return
+        if (!cam.cameraInfo.exposureState.isExposureCompensationSupported) return
+        cam.cameraControl.setExposureCompensationIndex((belichtung + spotAusgleich - hdrMinusJetzt).coerceIn(belichtungMin, belichtungMax))
+    }
+
+    /**
+     * Wie am iPhone: nach dem Tipp gleicht die Kamera fortlaufend weich an, damit die angetippte Stelle mittelhell bleibt
+     * (Olaf: „beim tippen wird die helligkeit nicht angepasst (wir brauchen hier kontinuierlichen angleich, wie bei
+     * apple“). Gemessen wird im GL-Schritt um den Punkt; je 250 ms höchstens zwei Stufen, Totzone 0,3 Blenden.
+     */
+    private val spotSchritt = object : Runnable {
+        override fun run() {
+            if (!spotAktiv) return
+            val l = glasProzessor.spotHelligkeit
+            val schritt = belichtungSchritt.takeIf { it > 0f }
+            if (l > 0.01f && schritt != null) {
+                // Anzeige ist gammakodiert: 2,2 · log2(Ziel/Ist) Blenden bis Mittelgrau (0,46)
+                val blenden = (2.2f * (kotlin.math.ln(0.46f / l) / kotlin.math.ln(2f))).coerceIn(-3f, 3f)
+                if (kotlin.math.abs(blenden) > 0.3f) {
+                    val stufen = (blenden / schritt * 0.5f).roundToInt().coerceIn(-2, 2).let { if (it == 0) kotlin.math.sign(blenden).toInt() else it }
+                    val neu = (spotAusgleich + stufen).coerceIn(belichtungMin - belichtung, belichtungMax - belichtung)
+                    if (neu != spotAusgleich) { spotAusgleich = neu; belichtungAnwenden() }
+                }
+            }
+            spotHandler.postDelayed(this, 250)
+        }
+    }
+
+    private fun spotStarten(x: Float, y: Float) {
+        glasProzessor.messPunkt = floatArrayOf(x, y, 40f * context.resources.displayMetrics.density)
+        spotAktiv = true
+        spotHandler.removeCallbacks(spotSchritt)
+        spotHandler.postDelayed(spotSchritt, 150)
+    }
+
+    private fun spotBeenden(zuruecksetzen: Boolean) {
+        spotAktiv = false
+        spotHandler.removeCallbacks(spotSchritt)
+        glasProzessor.messPunkt = null
+        if (zuruecksetzen && spotAusgleich != 0) { spotAusgleich = 0; belichtungAnwenden() }
+    }
+
+    /** AE-Sperre (Gedrückthalten) über Camera2: Belichtung bleibt stehen, bis die Sperre gelöst wird. */
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun aeSperre(an: Boolean) {
+        val cam = camera ?: return
+        runCatching {
+            androidx.camera.camera2.interop.Camera2CameraControl.from(cam.cameraControl).addCaptureRequestOptions(
+                androidx.camera.camera2.interop.CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AE_LOCK, an)
+                    .build(),
+            )
+        }.onFailure { Log.w(TAG, "AE-Sperre", it) }
     }
 
     /** Tippen = Fokus und Belichtung auf diese Stelle; [sperren] (gedrückt halten) = AE/AF-Sperre. */
@@ -397,11 +463,14 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             .build()
         gesperrt = sperren
         cam.cameraControl.startFocusAndMetering(aktion)
+        // fortlaufender Angleich auf die Stelle; Gedrückthalten = AE/AF-Sperre, die Belichtung bleibt stehen
+        if (sperren) { spotBeenden(zuruecksetzen = false); aeSperre(true) } else { aeSperre(false); spotStarten(x, y) }
     }
 
     fun sperreLoesen() {
         if (!gesperrt) return
         gesperrt = false
+        aeSperre(false)
         camera?.cameraControl?.cancelFocusAndMetering()
     }
 
@@ -1080,9 +1149,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         // HDR+: der Puffer liegt 1 EV unter der Belichtung (Lichter bleiben), der Sucher hellt im GL-Schritt um 1 EV auf
         val hdrMinus = if (hdrPlusAktiv && belichtungSchritt > 0f) (1f / belichtungSchritt).roundToInt() else 0
         glasProzessor.verstaerkung = if (hdrMinus > 0) 1.3703f else 1f
-        if ((belichtung != 0 || hdrMinus != 0) && ev.isExposureCompensationSupported) {
-            cam.cameraControl.setExposureCompensationIndex((belichtung - hdrMinus).coerceIn(belichtungMin, belichtungMax))
-        }
+        hdrMinusJetzt = hdrMinus
+        if ((belichtung != 0 || hdrMinus != 0 || spotAusgleich != 0) && ev.isExposureCompensationSupported) belichtungAnwenden()
         Log.i(TEMPO, "HDR+: ${if (hdrPlusAktiv) "an, Puffer ${analyse?.resolutionInfo?.resolution}, −$hdrMinus Stufen" else "aus"}")
         zoom = zielZoom.coerceIn(zoomMin, zoomMax)
         cam.cameraControl.setZoomRatio(zoom)

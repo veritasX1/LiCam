@@ -76,7 +76,9 @@ class Einstellungen(context: Context) {
 
     /** Werkzeuge über dem Rahmen je Modus (iOS 27 „Essentials“); ab Werk nur der Blitz (Live Photo kommt mit K9). */
     fun leiste(modus: Modus): List<Werkzeug> = leisten.value[modus] ?: (prefs.getString("leiste_${modus.name}", null)
-        ?.split(',')?.mapNotNull { n -> Werkzeug.entries.firstOrNull { it.name == n } } ?: GRUND_LEISTE)
+        ?.split(',')?.mapNotNull { n -> Werkzeug.entries.firstOrNull { it.name == n } }
+        // Video ab Werk mit „Doppelt“ in der Leiste (b1587de4, Olaf: „ich finde "doppel" nicht“)
+        ?: if (modus == Modus.VIDEO) GRUND_LEISTE + Werkzeug.DOPPELT else GRUND_LEISTE)
 
     fun setzeLeiste(modus: Modus, werkzeuge: List<Werkzeug>) {
         leisten.value = leisten.value + (modus to werkzeuge)

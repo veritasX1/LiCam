@@ -70,6 +70,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
@@ -367,7 +368,7 @@ private fun KameraInhalt(
             if (kamera.modus == Modus.PANO) {
                 // Pano: oben nichts (iPhone, Michelle 18:32)
             } else if (videoLaeuft) {
-                Laufzeit(kamera.dauerMs, kamera.pausiert, Modifier.align(Alignment.Center))
+                Laufzeit(kamera.dauerMs, kamera.pausiert, Modifier.align(Alignment.Center).mitLage())
             } else {
                 if (kamera.modus.video) {
                     // Videoformat oben links antippen (H-Video); hier wechselt ein Tipp durch die Auflösungen
@@ -383,7 +384,8 @@ private fun KameraInhalt(
                                 append(when (einstellungen.videoQualitaet) { VideoQualitaet.HD -> "720"; VideoQualitaet.FHD -> "HD"; VideoQualitaet.UHD -> "4K" })
                                 withStyle(klein) { append(" RES") }
                             },
-                            Modifier.clickable {
+                            // 785cf80c: auch im Videomodus dreht die Beschriftung im Querformat mit
+                            Modifier.mitLage().clickable {
                                 // wie am iPhone nur HD (1080p) ↔ 4K; 720p gibt es in den Einstellungen (Michelle 0.7.0)
                                 einstellungen.videoQualitaet = if (einstellungen.videoQualitaet == VideoQualitaet.UHD) VideoQualitaet.FHD else VideoQualitaet.UHD
                                 kamera.neuBinden()
@@ -396,7 +398,7 @@ private fun KameraInhalt(
                                 append((if (kamera.modus == Modus.ZEITLUPE) kamera.zeitlupeFps else kamera.videoFps).toString())
                                 withStyle(klein) { append(" FPS") }
                             },
-                            Modifier.clickable(enabled = kamera.modus == Modus.VIDEO && kamera.kann60) {
+                            Modifier.mitLage().clickable(enabled = kamera.modus == Modus.VIDEO && kamera.kann60) {
                                 einstellungen.video60 = !einstellungen.video60
                                 if (einstellungen.video60 && einstellungen.videoQualitaet == VideoQualitaet.UHD) einstellungen.videoQualitaet = VideoQualitaet.FHD
                                 kamera.neuBinden()
@@ -954,13 +956,25 @@ private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
         if (pille > 0f) Box(
             Modifier
                 .align(Alignment.Center)
-                .width(with(dichte) { pille.toDp() })
+                // etwas Luft um den Namen (Olaf: „ZEITRAFFER rutscht aus der Pille“)
+                .width(with(dichte) { pille.toDp() } + 8.dp)
                 .height(33.dp)
                 .background(Color(0x40FFFFFF), RoundedCornerShape(50))
                 .border(0.75.dp, Color(0x59FFFFFF), RoundedCornerShape(50)),
         )
+        // Ränder weich ausblenden statt hart abschneiden (027ad315): Verlaufsmaske über das Band, 18 dp je Seite
         Row(
             Modifier
+                .fillMaxSize()
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val rand = 18.dp.toPx() / size.width
+                    drawRect(
+                        Brush.horizontalGradient(0f to Color.Transparent, rand to Color.Black, 1f - rand to Color.Black, 1f to Color.Transparent),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    )
+                }
                 .wrapContentWidth(Alignment.Start, unbounded = true)
                 .offset { IntOffset((verschiebung + zug).roundToInt(), 0) },
             verticalAlignment = Alignment.CenterVertically,

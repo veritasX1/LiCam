@@ -57,7 +57,19 @@ class GlasProzessor : SurfaceProcessor {
     @Volatile var bildNr = 0
         private set
     private var fbo = 0
-    private val pixel: ByteBuffer = ByteBuffer.allocateDirect(16 * 16 * 4).order(ByteOrder.nativeOrder())
+    private val pixel: ByteBuffer = ByteBuffer.allocateDirect(MESS_B * MESS_H * 4).order(ByteOrder.nativeOrder())
+
+    /**
+     * Messpunkt für den fortlaufenden Belichtungsangleich (dff314f9, Olaf: „wir brauchen hier kontinuierlichen angleich,
+     * wie bei apple“): x, y, Radius in Pixeln der Vorschau; null = aus. [spotHelligkeit] 0…1 dort, −1 = keine Messung.
+     */
+    @Volatile var messPunkt: FloatArray? = null
+    @Volatile var spotHelligkeit = -1f
+        private set
+    private val ansichtZuPufferLetzte = Matrix()
+    private var abbildungGueltig = false
+    private var letzteBreite = 1
+    private var letzteHoehe = 1
 
     /** Stil (K11) als Farbmatrix für den ganzen Sucher; vorher RenderEffect auf der TextureView. */
     @Volatile private var stil: FloatArray? = null
@@ -219,6 +231,9 @@ class GlasProzessor : SurfaceProcessor {
             }
             // Glas nur im Sucher, nie im Video (Doppelaufnahme zeichnet auch in die Videoausgabe)
             val sucher = (ausgabe.targets and CameraEffect.PREVIEW) != 0
+            if (sucher && abgebildet && pufferZuAnsicht.invert(ansichtZuPufferLetzte)) {
+                abbildungGueltig = true; letzteBreite = groesse.width; letzteHoehe = groesse.height
+            }
             val n = if (sucher && f.isNotEmpty() && glas != 0 && abgebildet) flaechenSetzen(f) else 0
             if (n == 0) {
                 GLES20.glUseProgram(durch)
@@ -269,7 +284,7 @@ class GlasProzessor : SurfaceProcessor {
             EGLExt.eglPresentationTimeANDROID(display, egl, st.timestamp)
             EGL14.eglSwapBuffers(display, egl)
         }
-        if (++bildNr % 45 == 0) messen()
+        if (++bildNr % (if (messPunkt != null) 6 else 45) == 0) messen()
     }
 
     private fun messen() {
@@ -277,7 +292,7 @@ class GlasProzessor : SurfaceProcessor {
             val t = IntArray(1)
             GLES20.glGenTextures(1, t, 0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0])
-            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 16, 16, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, MESS_B, MESS_H, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
             val f = IntArray(1)
             GLES20.glGenFramebuffers(1, f, 0)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f[0])
@@ -285,21 +300,37 @@ class GlasProzessor : SurfaceProcessor {
             fbo = f[0]
         }
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
-        GLES20.glViewport(0, 0, 16, 16)
+        GLES20.glViewport(0, 0, MESS_B, MESS_H)
         GLES20.glUseProgram(durch)
         viereck(durch)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         pixel.position(0)
-        GLES20.glReadPixels(0, 0, 16, 16, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
+        GLES20.glReadPixels(0, 0, MESS_B, MESS_H, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        var summe = 0f
-        for (i in 0 until 256) {
+        fun hell(i: Int): Float {
             val r = pixel.get(i * 4).toInt() and 0xFF
             val g = pixel.get(i * 4 + 1).toInt() and 0xFF
             val b = pixel.get(i * 4 + 2).toInt() and 0xFF
-            summe += (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+            return (0.299f * r + 0.587f * g + 0.114f * b) / 255f
         }
-        helligkeit = summe / 256f
+        var summe = 0f
+        for (i in 0 until MESS_B * MESS_H) summe += hell(i)
+        helligkeit = summe / (MESS_B * MESS_H)
+        // Punkt: Vorschau → Puffer (Pixel, oben links) → Messbild (GL: Zeile 0 unten)
+        val mp = messPunkt
+        if (mp != null && abbildungGueltig) {
+            val pt = floatArrayOf(mp[0], mp[1], mp[0] + mp[2], mp[1])
+            ansichtZuPufferLetzte.mapPoints(pt)
+            val mx = pt[0] / letzteBreite * MESS_B
+            val my = (1f - pt[1] / letzteHoehe) * MESS_H
+            val mr = (kotlin.math.hypot(pt[2] - pt[0], pt[3] - pt[1]) / letzteBreite * MESS_B).coerceIn(1.5f, MESS_B / 3f)
+            var s = 0f; var n = 0
+            for (y in (my - mr).toInt().coerceAtLeast(0)..(my + mr).toInt().coerceAtMost(MESS_H - 1))
+                for (x in (mx - mr).toInt().coerceAtLeast(0)..(mx + mr).toInt().coerceAtMost(MESS_B - 1)) {
+                    if ((x - mx) * (x - mx) + (y - my) * (y - my) <= mr * mr) { s += hell(y * MESS_B + x); n++ }
+                }
+            spotHelligkeit = if (n > 0) s / n else -1f
+        } else spotHelligkeit = -1f
     }
 
     private fun flaechenSetzen(f: FloatArray): Int {
@@ -405,6 +436,9 @@ class GlasProzessor : SurfaceProcessor {
 
     companion object {
         private const val MAX = 12
+        /** Größe des Messbilds (Helligkeit, Belichtungspunkt). */
+        private const val MESS_B = 64
+        private const val MESS_H = 48
         private val EINHEIT = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
 
         private const val ECKEN = """

@@ -196,6 +196,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        kamera?.startbildSichern()
         kamera?.beenden()
         super.onStop()
     }

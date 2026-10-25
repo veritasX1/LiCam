@@ -68,6 +68,28 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Unterkante des Sucherbilds im Fenster (px) – das Werkzeugblatt blendet dort weich über (e0ea79a3). */
     var sucherUnten = 0f
 
+    /**
+     * App-Start ohne schwarze Pause (Michelle: ≈ 0,3 s Schwarz, dann sprang das Bild herein; Olaf: „jedes laden … muss
+     * irgendwie verschleiert werden“): bis der Sucher nach dem Start bzw. der Rückkehr Bilder liefert, zeigt die
+     * Oberfläche das zuletzt gesicherte Sucherbild weichgezeichnet und blendet dann über.
+     */
+    var startLaeuft by mutableStateOf(true)
+        private set
+    init {
+        vorschau.previewStreamState.observe(owner) { if (it == PreviewView.StreamState.STREAMING) startLaeuft = false }
+    }
+
+    /** Letztes Sucherbild klein im Cache sichern (beim Verlassen), für den nächsten Start. */
+    fun startbildSichern() {
+        val b = runCatching { vorschau.bitmap }.getOrNull() ?: return
+        rechenArbeiter.execute {
+            runCatching {
+                val k = Bitmap.createScaledBitmap(b, (b.width / 4).coerceAtLeast(1), (b.height / 4).coerceAtLeast(1), true)
+                java.io.File(context.cacheDir, "startbild.jpg").outputStream().use { k.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+            }
+        }
+    }
+
     /** Liquid Glass im Kamerastrom (e0ea79a3): Brechung und Unschärfe zeichnet die GPU mit jedem Sucherbild. */
     val glasProzessor = GlasProzessor()
     private val glasEffekt = GlasEffekt(glasProzessor)
@@ -264,6 +286,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     }
 
     fun beenden() {
+        startLaeuft = true
         lage.disable()
         aufnahme?.stop()
     }
@@ -326,8 +349,11 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (name != null) android.os.Trace.beginSection("LiCam:$name")
     }
 
+    private var wechselLaeuft = false
+
     fun wechseln() {
         if (nimmtAuf) return
+        wechselLaeuft = true
         front = !front
         ultraweit = false
         zielZoom = 1f
@@ -948,7 +974,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         try {
             abschnitt("binden-anfang")
             // letztes Sucherbild weichgezeichnet stehen lassen, bis der neue Strom läuft (21eee3a7)
-            if (camera != null) glasProzessor.standbildMerken()
+            if (camera != null) glasProzessor.standbildMerken(drehen = wechselLaeuft)
+            wechselLaeuft = false
             binden0()
         } finally {
             abschnitt(null)

@@ -224,6 +224,7 @@ private fun KameraInhalt(
     // z.menue wird nur in kleinen eigenen Bereichen gelesen: im Körper von KameraInhalt setzte jedes Öffnen die ganze
     // Kameraoberfläche neu zusammen (Michelles Mitschnitt 0.8.35: 25–41 ms je Menüwechsel)
     Lesen({ z.menue }) { offen -> androidx.activity.compose.BackHandler(enabled = offen) { z.menue = false } }
+    val letztesStartbild = remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     // Kein schwarzer Grund hier: darunter liegt der Sucher als eigene View, schwarz ist der Fenstergrund (MainActivity)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val breite = maxWidth
@@ -268,6 +269,27 @@ private fun KameraInhalt(
                     kamera.sucherUnten = (y + c.size.height).toFloat()
                 },
             )
+            // Startbild: zuletzt gesichertes Sucherbild, weichgezeichnet und langsam zoomend, bis die Kamera Bilder liefert
+            val startbild = remember(kamera.startLaeuft) {
+                if (!kamera.startLaeuft) null
+                else runCatching { android.graphics.BitmapFactory.decodeFile(java.io.File(context.cacheDir, "startbild.jpg").path)?.asImageBitmap() }.getOrNull()
+            }
+            val startAlpha by animateFloatAsState(if (kamera.startLaeuft) 1f else 0f, tween(280), label = "startbild")
+            val startZoom = remember { Animatable(1.02f) }
+            LaunchedEffect(kamera.startLaeuft) { if (kamera.startLaeuft) { startZoom.snapTo(1.02f); startZoom.animateTo(1.08f, tween(1600)) } }
+            val zeigen = startbild ?: letztesStartbild.value
+            if (startbild != null) letztesStartbild.value = startbild
+            if (zeigen != null && startAlpha > 0f) {
+                Image(
+                    zeigen, null,
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = startAlpha
+                        scaleX = startZoom.value; scaleY = startZoom.value
+                        renderEffect = androidx.compose.ui.graphics.BlurEffect(18.dp.toPx(), 18.dp.toPx())
+                    },
+                    contentScale = ContentScale.Crop,
+                )
+            }
         }
         Box(
             Modifier

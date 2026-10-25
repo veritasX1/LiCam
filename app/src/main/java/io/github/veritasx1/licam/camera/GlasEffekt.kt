@@ -87,8 +87,12 @@ class GlasProzessor : SurfaceProcessor {
     private var standAusSeit = 0L
     private var standSeit = 0L
 
-    /** Vor dem Neubinden: das letzte Sucherbild einfrieren. */
-    fun standbildMerken() = handler.post {
+    /** Kartendrehung beim Kamerawechsel (wie am iPhone), sonst nur Unschärfe und Zoom. */
+    @Volatile private var standDrehen = false
+
+    /** Vor dem Neubinden: das letzte Sucherbild einfrieren; [drehen] = Kamerawechsel. */
+    fun standbildMerken(drehen: Boolean = false) = handler.post {
+        standDrehen = drehen
         val aus = ausgaben.entries.firstOrNull { (it.key.targets and CameraEffect.PREVIEW) != 0 } ?: return@post
         if (eingang == null || durch == 0) return@post
         if (stand == 0) stand = programm(ECKEN, STANDBILD)
@@ -136,10 +140,14 @@ class GlasProzessor : SurfaceProcessor {
         }
     }
 
-    /** Fortschritt der Bewegung 0…1 seit dem Einfrieren (Unschärfe wächst, leichtes Zoomen; nie ein starres Bild). */
+    /**
+     * Fortschritt der Bewegung seit dem Einfrieren: in 400 ms auf 1, danach langsam weiter (nie ein starres Bild, bis das
+     * neue Bild da ist – Michelle 0.8.49: das weiche Bild stand ≈ 1 s still).
+     */
     private fun standBewegung(): Float {
-        val t = ((android.os.SystemClock.uptimeMillis() - standSeit) / 400f).coerceIn(0f, 1f)
-        return 1f - (1f - t) * (1f - t)
+        val ms = (android.os.SystemClock.uptimeMillis() - standSeit).toFloat()
+        val t = (ms / 400f).coerceIn(0f, 1f)
+        return 1f - (1f - t) * (1f - t) + ((ms - 400f).coerceAtLeast(0f) / 1000f) * 0.6f
     }
 
     private fun standZeichnen(alpha: Float, mischen: Boolean) {
@@ -157,9 +165,12 @@ class GlasProzessor : SurfaceProcessor {
         // Olaf: „kurzer weichzeichner und dann kommt das neue bild aus der weichzeichnung rein“ – Unschärfe 1,5 → 5 Texel,
         // Zoom bis 4 %, laufend während des Wartens
         val b = standBewegung()
-        val weite = 1.5f + 3.5f * b
+        val weite = (1.5f + 3.5f * b).coerceAtMost(9f)
         GLES20.glUniform2f(GLES20.glGetUniformLocation(stand, "uSchritt"), weite / standB, weite / standH)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(stand, "uSkala"), 1f + 0.04f * b)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(stand, "uSkala"), 1f + 0.04f * b.coerceAtMost(2.5f))
+        // Kamerawechsel: Karte dreht um die senkrechte Achse, bis ≈ 75° und langsam weiter (nie ganz auf die Kante)
+        val winkel = if (standDrehen) (Math.toRadians((75.0 * b.coerceAtMost(1f)) + 10.0 * (b - 1f).coerceIn(0f, 1f))).toFloat() else 0f
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(stand, "uDrehung"), winkel)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(stand, "uAlpha"), alpha)
         if (mischen) { GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA) }
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -560,9 +571,16 @@ class GlasProzessor : SurfaceProcessor {
             uniform vec2 uSchritt;
             uniform float uAlpha;
             uniform float uSkala;
+            uniform float uDrehung;
             varying vec2 vRoh;
             void main() {
                 vec2 p = 0.5 + (vRoh - 0.5) / uSkala;
+                // Kartendrehung um die senkrechte Achse: waagrecht gestaucht, mit etwas Perspektive; außerhalb dunkel
+                float c = cos(uDrehung);
+                float x = (p.x - 0.5) / max(c, 0.05);
+                float tiefe = 1.0 + 0.35 * sin(uDrehung) * x;
+                p = vec2(0.5 + x, 0.5 + (p.y - 0.5) * tiefe);
+                if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, uAlpha); return; }
                 vec3 c = vec3(0.0);
                 for (int u = -1; u <= 1; u++) for (int w = -1; w <= 1; w++)
                     c += texture2D(uStand, p + vec2(float(u), float(w)) * uSchritt).rgb;

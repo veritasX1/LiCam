@@ -31,7 +31,9 @@ import java.util.concurrent.Executor
  * Ebene, 0.8.15 (Ausschnitt je Fläche) senkte die Anzeige auf 60 Hz.
  */
 class GlasEffekt(prozessor: GlasProzessor, ziele: Int = PREVIEW) :
-    CameraEffect(ziele, prozessor.ausfuehrer, prozessor, { Log.w("LiCam", "Glas-Effekt", it) })
+    // je Ziel eine eigene Ausgabe: mit einer gemeinsamen trug die eine Ausgabe Sucher UND Video, das Glas brannte ins
+    // Video ein (Michelle, Doppelaufnahme 0.8.32)
+    CameraEffect(ziele, OUTPUT_OPTION_ONE_FOR_EACH_TARGET, TRANSFORMATION_ARBITRARY, prozessor.ausfuehrer, prozessor, { Log.w("LiCam", "Glas-Effekt", it) })
 
 class GlasProzessor : SurfaceProcessor {
     private val faden = HandlerThread("LiCam-Glas").apply { start() }

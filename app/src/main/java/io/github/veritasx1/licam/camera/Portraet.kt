@@ -74,15 +74,20 @@ object Portraet {
         // Lage des Mittelausschnitts im gespeicherten Teilbild
         val x0 = (vollBreite - ausB) / 2f - ox
         val y0 = (vollHoehe - ausH) / 2f - oy
-        fun weitAbtasten(bw: Int, bh: Int, korr: FloatArray?): FloatArray {
+        // [quer]: Querausgleich c0 + c1·u + c2·v senkrecht zur Basislinie (siehe [querAusgleich])
+        fun weitAbtasten(bw: Int, bh: Int, korr: FloatArray?, quer: FloatArray? = null): FloatArray {
             val b = FloatArray(bw * bh)
             val halb = bw / 2f
             for (y in 0 until bh) for (x in 0 until bw) {
                 var px = x + 0.5f; var py = y + 0.5f
+                val u = (px - bw / 2f) / halb; val v = (py - bh / 2f) / halb
                 if (korr != null) {
-                    val u = (px - bw / 2f) / halb; val v = (py - bh / 2f) / halb
                     val f = korr[2] + korr[3] * (u * u + v * v)
                     px += (korr[0] + f * u) * halb; py += (korr[1] + f * v) * halb
+                }
+                if (quer != null) {
+                    val q = (quer[0] + quer[1] * u + quer[2] * v) * halb
+                    px += -g.richtungY * q; py += g.richtungX * q
                 }
                 val sx = (x0 + px * ausB / bw - 0.5f).coerceIn(0f, weitBreite - 1.001f)
                 val sy = (y0 + py * ausH / bh - 0.5f).coerceIn(0f, weitHoehe - 1.001f)
@@ -100,9 +105,12 @@ object Portraet {
         // zeigt links in die eine, rechts in die andere Richtung)
         val t0 = android.os.SystemClock.elapsedRealtime()
         val korr = if (Messschalter.portraetEntzerren) entzerrung(a, w, h) { bw, bh -> weitAbtasten(bw, bh, null).also { normieren(it) } } else null
-        val b = weitAbtasten(w, h, korr)
+        // Querausgleich (Michelle 0.8.75, Bildpaar 88792: quer zur Basislinie 2,6 % Maßstab daneben → unten ≈ 4 px,
+        // Suche quer nur ±2, Kartonfront nie getroffen); quer gibt es keine Parallaxe, also schätzbar trotz Motiv
+        val querKorr = if (Messschalter.portraetQuer) querAusgleich(a, w, h, g.richtungX, g.richtungY) { bw, bh -> weitAbtasten(bw, bh, korr).also { normieren(it) } } else null
+        val b = weitAbtasten(w, h, korr, querKorr)
         normieren(b)
-        android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung ${korr?.joinToString(" / ") { "%.4f".format(it) } ?: "aus"} in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+        android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung ${korr?.joinToString(" / ") { "%.4f".format(it) } ?: "aus"}, Querausgleich ${querKorr?.joinToString(" / ") { "%.4f".format(it) } ?: "aus"} in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
 
         // Blockvergleich entlang der Basislinie, dazu ±quer (Ausrichtung nur ungefähr bekannt); ±20 (Tasse in ≈ 40 cm
         // hat am Bildpaar 88783 schon 12–13)
@@ -168,7 +176,7 @@ object Portraet {
         // doppelte Auflösung der Disparität für einen Bruchteil der Zeit einer vollen Suche
         if (aFein != null) {
             val t1 = android.os.SystemClock.elapsedRealtime()
-            val bFein = weitAbtasten(2 * w, 2 * h, korr).also { normieren(it) }
+            val bFein = weitAbtasten(2 * w, 2 * h, korr, querKorr).also { normieren(it) }
             verfeinern(aFein, bFein, versatz, w, h, rx, ry)
             android.util.Log.i("LiCam-Tempo", "Porträt: Feinstufe ${2 * w} px in ${android.os.SystemClock.elapsedRealtime() - t1} ms")
         }
@@ -362,13 +370,80 @@ object Portraet {
      * schrittweise ausgeschlossen) per kleinster Quadrate. Null, wenn zu wenig verlässliche Punkte oder unplausible Werte.
      */
     internal fun entzerrung(a: FloatArray, w: Int, h: Int, weit: (Int, Int) -> FloatArray): FloatArray? {
+        val (us, vs, dxs, dys) = vorlaufPaare(a, w, h, 7, weit)
+        val halb = w / 4f
+        val anzahl = us.size
+        if (anzahl < 150) { android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung – nur $anzahl Punkte"); return null }
+        // robuste Anpassung: erst alle, dann nur Punkte nahe am Modell (Grenze schrumpft von 3 auf 1 Bildpunkt)
+        var p = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
+        val dabei = BooleanArray(anzahl) { true }
+        for (grenze in floatArrayOf(Float.MAX_VALUE, 3f, 2f, 1.2f, 1.2f)) {
+            if (grenze < Float.MAX_VALUE) for (q in 0 until anzahl) {
+                val f = p[2] + p[3] * (us[q] * us[q] + vs[q] * vs[q])
+                val ex = dxs[q] - (p[0] + f * us[q]); val ey = dys[q] - (p[1] + f * vs[q])
+                dabei[q] = sqrt(ex * ex + ey * ey) * halb <= grenze
+            }
+            // Normalgleichungen für (tx, ty, s, k): x-Gleichung [1, 0, u, u·r²], y-Gleichung [0, 1, v, v·r²]
+            val m = Array(4) { DoubleArray(5) }
+            for (q in 0 until anzahl) if (dabei[q]) {
+                val u = us[q].toDouble(); val v = vs[q].toDouble(); val rr = u * u + v * v
+                for ((zeile, ziel) in listOf(doubleArrayOf(1.0, 0.0, u, u * rr) to dxs[q].toDouble(), doubleArrayOf(0.0, 1.0, v, v * rr) to dys[q].toDouble())) {
+                    for (i in 0 until 4) { for (j in 0 until 4) m[i][j] += zeile[i] * zeile[j]; m[i][4] += zeile[i] * ziel }
+                }
+            }
+            p = loesen(m) ?: return null
+        }
+        val genutzt = dabei.count { it }
+        android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung aus $genutzt von $anzahl Punkten")
+        if (genutzt < 100 || abs(p[2]) > 0.15 || abs(p[3]) > 0.25 || abs(p[0]) > 0.1 || abs(p[1]) > 0.1) {
+            android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung verworfen: ${p.joinToString(" / ") { "%.4f".format(it) }}")
+            return null
+        }
+        return floatArrayOf(p[0].toFloat(), p[1].toFloat(), p[2].toFloat(), p[3].toFloat())
+    }
+
+    /**
+     * Querausgleich: die Komponente des Versatzes SENKRECHT zur Basislinie (rx, ry) hängt nicht von der Tiefe ab – sie
+     * kommt nur aus Geometrie (Maßstab, Drehung, Lage). Deshalb lässt sie sich bei jedem Foto schätzen, auch wenn das
+     * Motiv den größten Teil der Punkte stellt (der Fehler der alten [entzerrung]). Modell c0 + c1·u + c2·v in halben
+     * Bildbreiten, robust angepasst. Null bei zu wenig Punkten oder unplausiblen Werten.
+     */
+    internal fun querAusgleich(a: FloatArray, w: Int, h: Int, rx: Float, ry: Float, weit: (Int, Int) -> FloatArray): FloatArray? {
+        val (us, vs, dxs, dys) = vorlaufPaare(a, w, h, 10, weit)
+        val halb = w / 4f
+        val anzahl = us.size
+        if (anzahl < 80) { android.util.Log.i("LiCam-Tempo", "Porträt: Querausgleich – nur $anzahl Punkte"); return null }
+        val quer = FloatArray(anzahl) { -ry * dxs[it] + rx * dys[it] }
+        var p = doubleArrayOf(0.0, 0.0, 0.0)
+        val dabei = BooleanArray(anzahl) { true }
+        for (grenze in floatArrayOf(Float.MAX_VALUE, 2f, 1f, 0.7f, 0.7f)) {
+            if (grenze < Float.MAX_VALUE) for (q in 0 until anzahl) dabei[q] = abs(quer[q] - (p[0] + p[1] * us[q] + p[2] * vs[q])) * halb <= grenze
+            val m = Array(3) { DoubleArray(4) }
+            for (q in 0 until anzahl) if (dabei[q]) {
+                val zeile = doubleArrayOf(1.0, us[q].toDouble(), vs[q].toDouble())
+                for (i in 0 until 3) { for (j in 0 until 3) m[i][j] += zeile[i] * zeile[j]; m[i][3] += zeile[i] * quer[q] }
+            }
+            p = loesen(m) ?: return null
+        }
+        val genutzt = dabei.count { it }
+        android.util.Log.i("LiCam-Tempo", "Porträt: Querausgleich aus $genutzt von $anzahl Punkten: ${p.joinToString(" / ") { "%.4f".format(it) }}")
+        if (genutzt < 50 || abs(p[0]) > 0.15 || abs(p[1]) > 0.15 || abs(p[2]) > 0.15) return null
+        return floatArrayOf(p[0].toFloat(), p[1].toFloat(), p[2].toFloat())
+    }
+
+    private data class Paare(val us: List<Float>, val vs: List<Float>, val dxs: List<Float>, val dys: List<Float>)
+
+    /**
+     * 2-D-Blockvergleich in halber Größe (±[r], 5 × 5-Fenster) an Stellen mit Struktur in beiden Richtungen; liefert je
+     * verlässlichem Punkt Lage (u, v) und Versatz (dx, dy), alles in halben Bildbreiten.
+     */
+    private fun vorlaufPaare(a: FloatArray, w: Int, h: Int, r: Int, weit: (Int, Int) -> FloatArray): Paare {
         val bw = w / 2; val bh = h / 2
         val ak = FloatArray(bw * bh) { i ->
             val x = (i % bw) * 2; val y = (i / bw) * 2
             (a[y * w + x] + a[y * w + x + 1] + a[(y + 1) * w + x] + a[(y + 1) * w + x + 1]) / 4f
         }
         val bk = weit(bw, bh)
-        val r = 7
         val n = 2 * r + 1
         val tmp = FloatArray(bw * bh)
         // Kosten je Verschiebung (dx, dy), 5 × 5-Fenster; auf 4 Fäden nach dy
@@ -413,39 +488,12 @@ object Portraet {
             us += (x + 0.5f - bw / 2f) / halb; vs += (y + 0.5f - bh / 2f) / halb
             dxs += (k - r + fx) / halb; dys += (j - r + fy) / halb
         }
-        val anzahl = us.size
-        if (anzahl < 150) { android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung – nur $anzahl Punkte"); return null }
-        // robuste Anpassung: erst alle, dann nur Punkte nahe am Modell (Grenze schrumpft von 3 auf 1 Bildpunkt)
-        var p = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
-        val dabei = BooleanArray(anzahl) { true }
-        for (grenze in floatArrayOf(Float.MAX_VALUE, 3f, 2f, 1.2f, 1.2f)) {
-            if (grenze < Float.MAX_VALUE) for (q in 0 until anzahl) {
-                val f = p[2] + p[3] * (us[q] * us[q] + vs[q] * vs[q])
-                val ex = dxs[q] - (p[0] + f * us[q]); val ey = dys[q] - (p[1] + f * vs[q])
-                dabei[q] = sqrt(ex * ex + ey * ey) * halb <= grenze
-            }
-            // Normalgleichungen für (tx, ty, s, k): x-Gleichung [1, 0, u, u·r²], y-Gleichung [0, 1, v, v·r²]
-            val m = Array(4) { DoubleArray(5) }
-            for (q in 0 until anzahl) if (dabei[q]) {
-                val u = us[q].toDouble(); val v = vs[q].toDouble(); val rr = u * u + v * v
-                for ((zeile, ziel) in listOf(doubleArrayOf(1.0, 0.0, u, u * rr) to dxs[q].toDouble(), doubleArrayOf(0.0, 1.0, v, v * rr) to dys[q].toDouble())) {
-                    for (i in 0 until 4) { for (j in 0 until 4) m[i][j] += zeile[i] * zeile[j]; m[i][4] += zeile[i] * ziel }
-                }
-            }
-            p = loesen(m) ?: return null
-        }
-        val genutzt = dabei.count { it }
-        android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung aus $genutzt von $anzahl Punkten")
-        if (genutzt < 100 || abs(p[2]) > 0.15 || abs(p[3]) > 0.25 || abs(p[0]) > 0.1 || abs(p[1]) > 0.1) {
-            android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung verworfen: ${p.joinToString(" / ") { "%.4f".format(it) }}")
-            return null
-        }
-        return floatArrayOf(p[0].toFloat(), p[1].toFloat(), p[2].toFloat(), p[3].toFloat())
+        return Paare(us, vs, dxs, dys)
     }
 
-    /** Gauß mit Pivotsuche für ein 4 × 4-System (letzte Spalte = rechte Seite). */
+    /** Gauß mit Pivotsuche für ein n × n-System (letzte Spalte = rechte Seite). */
     private fun loesen(m: Array<DoubleArray>): DoubleArray? {
-        val n = 4
+        val n = m.size
         for (c in 0 until n) {
             val piv = (c until n).maxByOrNull { abs(m[it][c]) }!!
             if (abs(m[piv][c]) < 1e-9) return null

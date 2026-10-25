@@ -1531,7 +1531,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         runCatching { KiTiefe.schaetzen(context, jpeg, drehungBild) }.onFailure { Log.w(TAG, "KI-Tiefe", it) }.getOrNull()
                     }, KiTiefe.faden) else null
                     val tiefe = if (weit == null) null else runCatching {
-                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6], ki = kiTiefe?.get())
+                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6], ki = kiTiefe)
                     }.onFailure { Log.w(TAG, "Porträt-Tiefe", it) }.getOrNull()
                     val t1 = android.os.SystemClock.elapsedRealtime()
                     var fertig: ByteArray = jpeg

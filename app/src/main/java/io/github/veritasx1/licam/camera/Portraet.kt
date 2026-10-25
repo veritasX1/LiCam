@@ -44,7 +44,9 @@ object Portraet {
     fun tiefe(
         haupt: ByteArray, weit: ByteArray, weitBreite: Int, weitHoehe: Int, weitZeile: Int, g: Geometrie, fokusX: Float, fokusY: Float,
         ox: Int = 0, oy: Int = 0, vollBreite: Int = weitBreite, vollHoehe: Int = weitHoehe,
-        ki: Triple<FloatArray, Int, Int>? = null,
+        // läuft parallel ([KiTiefe] auf eigenem Faden); erst kurz vor der Fusion abgewartet (0.8.82 wartete schon beim
+        // Aufruf – Michelle: Tiefe +527 ms bei 585 ms KI)
+        ki: java.util.concurrent.Future<Triple<FloatArray, Int, Int>?>? = null,
     ): Tiefe? {
         // Hauptbild klein entpacken (8–16-fach), dann auf die Kartenbreite
         val grenzen = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -171,7 +173,8 @@ object Portraet {
         // Welche Achse ist die Basislinie? Mit Kalibrierung (g84, Michelles Dump 25.10.: 12,8 mm, 6,6° schräg, gleiche
         // Drehung, Hauptpunkte mittig) gilt sie; ohne (quer > 4) beide Achsen rechnen, die mit den geringeren Kosten gilt
         // (Michelle 0.8.55: entlang der falschen Achse entstehen waagerechte Streifen).
-        val (bestA, versA) = suche(a, b, g.richtungX, g.richtungY, quer, seite = g.nahSeite)
+        // mit KI ohne SGM: die Kanten kommen von der KI, die Stereo-Suche liefert nur Maßstab und Lage (≈ 0,3 s)
+        val (bestA, versA) = suche(a, b, g.richtungX, g.richtungY, quer, mitSgm = ki == null, seite = g.nahSeite)
         val achseA = if (quer <= 4) true else {
             val (bestB, _) = suche(a, b, -g.richtungY, g.richtungX, quer)
             bestA.average() <= bestB.average()
@@ -245,7 +248,8 @@ object Portraet {
         // Optionale KI-Tiefe ([KiTiefe], Olaf 25.10. Weg 2): relative Disparität mit sauberen Kanten, aber unbekanntem
         // Maßstab. Robust an die verlässlichen Stereo-Versätze angepasst (versatz ≈ s·ki + t), gilt sie dann überall –
         // Kopf und Schrank in 70 cm / 1–2 m liegen in der Stereo-Karte nur ≈ 0,8 px auseinander (Michelle, Personentest)
-        val mitKi = ki != null && kiAnpassen(ki, versatz, w, h, BooleanArray(w * h) { stimmig[it] && gradient[it] > 0.35f }, seite)
+        val kiKarte = ki?.let { val tk = android.os.SystemClock.elapsedRealtime(); it.get().also { _ -> android.util.Log.i("LiCam-Tempo", "KI-Tiefe: auf sie gewartet ${android.os.SystemClock.elapsedRealtime() - tk} ms") } }
+        val mitKi = kiKarte != null && kiAnpassen(kiKarte, versatz, w, h, BooleanArray(w * h) { stimmig[it] && gradient[it] > 0.35f }, seite)
         val rohNaehe = FloatArray(w * h) { i -> maxOf(0f, (versatz[i] - fern) * seite) }
         val gewicht = FloatArray(w * h) { i ->
             if (mitKi || gradient[i] > 0.35f && stimmig[i] && (versatz[i] - fern) * seite > -1.5f) 1f else 0f
@@ -569,7 +573,35 @@ object Portraet {
         val genutzt = dabei.count { it }
         android.util.Log.i("LiCam-Tempo", "KI-Tiefe angepasst: s ${"%.4f".format(sA)}, t ${"%.2f".format(tA)} aus $genutzt von ${verlaesslich.count { it }} Punkten")
         if (sA * seite <= 0) { android.util.Log.i("LiCam-Tempo", "KI-Tiefe verworfen: falsche Richtung"); return false }
-        for (i in 0 until w * h) versatz[i] = (sA * k[i] + tA).toFloat()
+        // Restkorrektur: die KI ist nur ungefähr linear zur echten Disparität (Michelle 0.8.82: Decke samt Leuchte scharf,
+        // Kartonfront weich). Abweichung Stereo − Gerade an den verlässlichen Stellen (ohne grobe Ausreißer), weich
+        // übers Bild verteilt (normierte Faltung, Radius ≈ w/20) und aufaddiert: Kanten von der KI, Lage aus Stereo
+        // Einzelne Fehlvergleiche fängt ein 5 × 5-Median über die verlässlichen Reste ab; zusammenhängende Abweichungen
+        // (Decke, ganze Fläche) bleiben stehen
+        val rohRest = FloatArray(w * h) { i -> if (verlaesslich[i]) (versatz[i] - (sA * k[i] + tA)).toFloat() else Float.NaN }
+        val zaehler = FloatArray(w * h); val nenner = FloatArray(w * h); val tmp = FloatArray(w * h)
+        val fenster = FloatArray(25)
+        for (y in 0 until h) for (x in 0 until w) {
+            val i = y * w + x
+            if (rohRest[i].isNaN()) continue
+            var m = 0
+            for (j in -2..2) for (q in -2..2) {
+                val yy = y + j; val xx = x + q
+                if (yy in 0 until h && xx in 0 until w) { val v = rohRest[yy * w + xx]; if (!v.isNaN()) fenster[m++] = v }
+            }
+            java.util.Arrays.sort(fenster, 0, m)
+            zaehler[i] = fenster[m / 2].coerceIn(-15f, 15f); nenner[i] = 1f
+        }
+        val r = max(4, w / 20)
+        kasten(zaehler, tmp, w, h, r); kasten(nenner, tmp, w, h, r)
+        kasten(zaehler, tmp, w, h, r); kasten(nenner, tmp, w, h, r)
+        var restMax = 0f
+        for (i in 0 until w * h) {
+            val rest = if (nenner[i] > 0.02f) zaehler[i] / nenner[i] else 0f
+            restMax = maxOf(restMax, abs(rest))
+            versatz[i] = (sA * k[i] + tA).toFloat() + rest
+        }
+        android.util.Log.i("LiCam-Tempo", "KI-Tiefe: Restkorrektur bis ${"%.2f".format(restMax)} px")
         return true
     }
 

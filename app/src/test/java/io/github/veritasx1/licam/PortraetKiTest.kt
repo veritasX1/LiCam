@@ -29,4 +29,17 @@ class PortraetKiTest {
         assertFalse(Portraet.kiAnpassen(Triple(ki, w, h), versatz, w, h, BooleanArray(w * h) { true }, 1f))
         assertEquals(vorher.toList(), versatz.toList())
     }
+
+    @Test
+    fun deckeWirdVonStereoKorrigiert() {
+        // Michelle 0.8.82: KI hält die Decke (obere 12 Zeilen) für nah (0,8), Stereo misst dort fern (0 px)
+        val w = 64; val h = 36
+        val ki = FloatArray(w * h) { i -> if (i / w < 12) 0.8f else (i % w) / 63f }
+        val versatz = FloatArray(w * h) { i -> if (i / w < 12) 0f else 10f * (i % w) / 63f }
+        Portraet.kiAnpassen(Triple(ki, w, h), versatz, w, h, BooleanArray(w * h) { true }, 1f)
+        // Mitte der Decke deutlich fern statt ≈ 8 px nah
+        assertTrue("Decke ${versatz[3 * w + 32]}", versatz[3 * w + 32] < 2f)
+        // unten rechts bleibt nah
+        assertTrue("unten ${versatz[30 * w + 60]}", versatz[30 * w + 60] > 7f)
+    }
 }

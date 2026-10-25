@@ -136,8 +136,10 @@ object KiTiefe {
             val rgb = FloatArray(3 * n) { i -> val c = i / n; ((((px[i % n] shr (16 - 8 * c)) and 0xFF) / 255f) - mittel[c]) / streu[c] }
             val aus = FloatArray(n)
             val t1 = android.os.SystemClock.elapsedRealtime()
-            if (!rechnen(netz, rgb, mb, mh, aus, Messschalter.kiKerne, Messschalter.kiFaeden)) return null
-            Log.i(TAG, "KI-${if (maske) "Maske" else "Tiefe"}: ${mb}×$mh in ${android.os.SystemClock.elapsedRealtime() - t1} ms (Vorbereiten ${t1 - t0} ms, Kerne ${Messschalter.kiKerne}, Fäden ${Messschalter.kiFaeden})")
+            val kerne = if (maske) Messschalter.maskeKerne else Messschalter.kiKerne
+            val faeden = if (maske) Messschalter.maskeFaeden else Messschalter.kiFaeden
+            if (!rechnen(netz, rgb, mb, mh, aus, kerne, faeden)) return null
+            Log.i(TAG, "KI-${if (maske) "Maske" else "Tiefe"}: ${mb}×$mh in ${android.os.SystemClock.elapsedRealtime() - t1} ms (Vorbereiten ${t1 - t0} ms, Kerne $kerne, Fäden $faeden)")
             // zurück in die Sensorlage: aufrechtes Bild aw × ah, Sensorbild entsprechend gedreht
             val (sw, sh) = if (drehungBild == 90 || drehungBild == 270) ah to aw else aw to ah
             val w = kartenBreite

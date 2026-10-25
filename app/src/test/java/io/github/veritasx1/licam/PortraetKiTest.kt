@@ -53,9 +53,22 @@ class PortraetKiTest {
         val m = FloatArray(w * h) { i -> if (i % w in 24..40) 1f else 0f }
         // Stereo: Haare in der Maske knapp dahinter (0,6), Schrank außen knapp dahinter (0,62), Karton vorn außen (0,9)
         val n = FloatArray(w * h) { i -> val x = i % w; when { x in 24..40 -> 0.6f; x < 10 -> 0.9f; else -> 0.62f } }
-        assertTrue(Portraet.maskeAnwenden(Triple(m, w, h), n, w, h, 32, 18, fokus))
+        assertTrue(Portraet.maskeAnwenden(Triple(m, w, h), n, w, h, 32, 18, fokus) != null)
         assertEquals("Haare auf der Fokusebene", fokus, n[18 * w + 30], 1e-4f)
         assertEquals("Schrank hinter der Zone", fokus - 0.30f, n[18 * w + 50], 1e-4f)
         assertEquals("Karton vorn unverändert", 0.9f, n[18 * w + 5], 1e-4f)
+    }
+
+    @Test
+    fun ohneTippWirdDasMaskenmotivZumFokus() {
+        // Michelle 0.8.85: Bildmitte neben dem Einhorn → Maske wirkungslos. Motiv links (x 4…20, Nähe 0,8), Mitte Hintergrund
+        val w = 64; val h = 36
+        val m = FloatArray(w * h) { i -> if (i % w in 4..20) 1f else 0f }
+        val n = FloatArray(w * h) { i -> if (i % w in 4..20) 0.8f else 0.3f }
+        val ohneTipp = Portraet.maskeAnwenden(Triple(m, w, h), n.copyOf(), w, h, 32, 18, 0.3f, getippt = false)
+        assertEquals(0.8f, ohneTipp!!.first, 1e-4f)
+        assertTrue(ohneTipp.second in 4..20)
+        // getippt: der Tipp gilt, die Maske tut nichts
+        assertEquals(null, Portraet.maskeAnwenden(Triple(m, w, h), n.copyOf(), w, h, 32, 18, 0.3f, getippt = true))
     }
 }

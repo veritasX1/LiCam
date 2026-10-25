@@ -346,6 +346,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     private var portraetOhneWeit = false
     /** Fokuspunkt als Anteil im Sucher (für die Schärfeebene des Porträts). */
     private var fokusAnteil = 0.5f to 0.5f
+    /** Fokus selbst getippt (bis zum nächsten Moduswechsel) – sonst darf die Personenmaske den Fokus setzen. */
+    private var fokusGetippt = false
     /** „Tiefe anpassen“ (0 … 1), ab Werk wie f/2,8 am iPhone. */
     var portraetStaerke by mutableFloatStateOf(0.6f)
     /** Zoom, mit dem die nächste Bindung beginnt (Wechsel zwischen Ultraweitwinkel und Hauptkamera). */
@@ -457,6 +459,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (neu == modus || nimmtAuf) return
         modus = neu
         einstellungen.letzterModus = neu
+        fokusAnteil = 0.5f to 0.5f; fokusGetippt = false
         qrText = null
         // Makro gibt es nur in Foto und Video (iOS); sonst zurück auf die Hauptkamera bei 1×
         if (makro && neu != Modus.FOTO && neu != Modus.VIDEO) { makro = false; ultraweit = false; zielZoom = 1f }
@@ -648,7 +651,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun fokus(x: Float, y: Float, sperren: Boolean) {
         val cam = camera ?: return
         val punkt = vorschau.meteringPointFactory.createPoint(x, y)
-        if (vorschau.width > 0 && vorschau.height > 0) fokusAnteil = (x / vorschau.width).coerceIn(0f, 1f) to (y / vorschau.height).coerceIn(0f, 1f)
+        if (vorschau.width > 0 && vorschau.height > 0) { fokusAnteil = (x / vorschau.width).coerceIn(0f, 1f) to (y / vorschau.height).coerceIn(0f, 1f); fokusGetippt = true }
         val aktion = FocusMeteringAction.Builder(punkt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
             .apply { if (sperren) disableAutoCancel() }
             .build()
@@ -1483,6 +1486,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             letzte = Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true)
         }
         val (fx, fy) = fokusAnteil
+        val getippt = fokusGetippt
         val staerke = portraetStaerke
         Log.i(TEMPO, "Porträt: takePicture, Weitwinkelbilder bisher ${weitStrom?.anzahl}")
         // Wächter (Michelle 0.8.24: im Porträt kam auf den Tipp gar nichts): ohne Antwort binnen 6 s ohne Weitwinkel neu
@@ -1534,7 +1538,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         runCatching { KiTiefe.maske.schaetzen(context, jpeg, drehungBild) }.onFailure { Log.w(TAG, "KI-Maske", it) }.getOrNull()
                     }, KiTiefe.faden) else null
                     val tiefe = if (weit == null) null else runCatching {
-                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6], ki = kiTiefe, maske = kiMaske)
+                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6], ki = kiTiefe, maske = kiMaske, fokusGetippt = getippt)
                     }.onFailure { Log.w(TAG, "Porträt-Tiefe", it) }.getOrNull()
                     val t1 = android.os.SystemClock.elapsedRealtime()
                     var fertig: ByteArray = jpeg

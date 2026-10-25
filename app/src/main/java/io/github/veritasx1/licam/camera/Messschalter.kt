@@ -43,6 +43,9 @@ object Messschalter {
     var kiRest = false
     /** Personen-/Vordergrundmaske anwenden (aus = nur messen und loggen). */
     var kiMaskeAn = true
+    /** Maske auf den 2 großen Kernen (Michelle 0.8.85: auf den kleinen 1,6 s für 384 × 512). */
+    var maskeKerne = 2
+    var maskeFaeden = 2
     /** Feinstufe in doppelter Größe (512 px) um den groben Versatz (aus = nur 256 px wie 0.8.66). */
     var portraetFein = true
     /**
@@ -69,6 +72,8 @@ object Messschalter {
         if (e.containsKey("kifaeden")) kiFaeden = e.getInt("kifaeden")
         if (e.containsKey("kirest")) kiRest = e.getBoolean("kirest")
         if (e.containsKey("kimaske")) kiMaskeAn = e.getBoolean("kimaske")
+        if (e.containsKey("maskekerne")) maskeKerne = e.getInt("maskekerne")
+        if (e.containsKey("maskefaeden")) maskeFaeden = e.getInt("maskefaeden")
         if (e.containsKey("portraetquer")) portraetQuer = e.getBoolean("portraetquer")
         if (e.containsKey("portraetentzerren")) portraetEntzerren = e.getBoolean("portraetentzerren")
         if (e.containsKey("hochaufloesend")) hochaufloesend = e.getBoolean("hochaufloesend")
@@ -78,5 +83,5 @@ object Messschalter {
         if (e.containsKey("bildrate")) bildrate = e.getInt("bildrate")
     }
 
-    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, hdrreihe=$hdrReihe, hdrbreite=$hdrBreite, portraetstroeme=$portraetStroeme, portraetsgm=$portraetSgm, portraetentzerren=$portraetEntzerren, portraetfein=$portraetFein, portraetquer=$portraetQuer, kikerne=$kiKerne, kifaeden=$kiFaeden, kirest=$kiRest, kimaske=$kiMaskeAn, makroein=$makroEin, makroaus=$makroAus, sucherbreite=$sucherBreite, bildrate=$bildrate)"
+    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, hdrreihe=$hdrReihe, hdrbreite=$hdrBreite, portraetstroeme=$portraetStroeme, portraetsgm=$portraetSgm, portraetentzerren=$portraetEntzerren, portraetfein=$portraetFein, portraetquer=$portraetQuer, kikerne=$kiKerne, kifaeden=$kiFaeden, kirest=$kiRest, kimaske=$kiMaskeAn, maskekerne=$maskeKerne, maskefaeden=$maskeFaeden, makroein=$makroEin, makroaus=$makroAus, sucherbreite=$sucherBreite, bildrate=$bildrate)"
 }

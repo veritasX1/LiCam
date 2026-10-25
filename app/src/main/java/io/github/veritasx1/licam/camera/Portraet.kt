@@ -49,6 +49,9 @@ object Portraet {
         ki: java.util.concurrent.Future<Triple<FloatArray, Int, Int>?>? = null,
         // Vordergrundmaske (MODNet, [KiTiefe.maske]), ebenfalls parallel
         maske: java.util.concurrent.Future<Triple<FloatArray, Int, Int>?>? = null,
+        // Fokus selbst gesetzt (Tipp)? Sonst darf die Maske den Fokus aufs freigestellte Motiv legen (iPhone: Porträt
+        // stellt auf die erkannte Person scharf; Michelle 0.8.85: Bildmitte lag neben dem Einhorn, Maske wirkungslos)
+        fokusGetippt: Boolean = false,
     ): Tiefe? {
         // Hauptbild klein entpacken (8–16-fach), dann auf die Kartenbreite
         val grenzen = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -307,12 +310,12 @@ object Portraet {
         val ruhig = median5(naehe, w, h)
         val fein = gefuehrt(a, ruhig, w, h, 6, 1e-3f)
         for (i in fein.indices) fein[i] = fein[i].coerceIn(0f, 1f)
-        val fx = (fokusX * w).roundToInt().coerceIn(0, w - 1)
-        val fy = (fokusY * h).roundToInt().coerceIn(0, h - 1)
-        val fokus = median(fein, w, h, fx, fy, max(2, w / 24))
+        var fx = (fokusX * w).roundToInt().coerceIn(0, w - 1)
+        var fy = (fokusY * h).roundToInt().coerceIn(0, h - 1)
+        var fokus = median(fein, w, h, fx, fy, max(2, w / 24))
         maske?.let { f ->
             val tm = android.os.SystemClock.elapsedRealtime()
-            f.get()?.let { m -> maskeAnwenden(m, fein, w, h, fx, fy, fokus) }
+            f.get()?.let { m -> maskeAnwenden(m, fein, w, h, fx, fy, fokus, fokusGetippt)?.let { (nf, nx, ny) -> fokus = nf; fx = nx; fy = ny } }
             android.util.Log.i("LiCam-Tempo", "KI-Maske: auf sie gewartet ${android.os.SystemClock.elapsedRealtime() - tm} ms")
         }
         val (vorn, hinten) = motivSpanne(fein, w, h, fx, fy, fokus)
@@ -635,21 +638,38 @@ object Portraet {
      *  - in der Maske: was hinter dem Fokus liegt, kommt auf die Fokusebene (Haare, Hände, Ohren)
      *  - außerhalb: was laut Stereo nur knapp hinter dem Motiv liegt (Schrank in 1–2 m hinter dem Kopf in 70 cm,
      *    Michelle: in der Stereo-Karte nur ≈ 0,8 px auseinander), kommt hinter die Schärfezone
-     * Übergänge weich nach dem Maskenwert. Gibt zurück, ob die Maske gewirkt hat.
+     * Übergänge weich nach dem Maskenwert. Liegt der Fokus nicht in der Maske und wurde nicht getippt, wird das
+     * freigestellte Motiv (≥ 3 % des Bilds) zum Fokus: Nähe = Median in der Maske, Startpunkt = Maskenpunkt nahe ihrem
+     * Schwerpunkt. Gibt (Fokus, x, y) zurück, wenn die Maske gewirkt hat, sonst null.
      */
-    internal fun maskeAnwenden(karte: Triple<FloatArray, Int, Int>, n: FloatArray, w: Int, h: Int, fx: Int, fy: Int, fokus: Float): Boolean {
+    internal fun maskeAnwenden(karte: Triple<FloatArray, Int, Int>, n: FloatArray, w: Int, h: Int, fx0: Int, fy0: Int, fokus0: Float, getippt: Boolean = false): Triple<Float, Int, Int>? {
         val m = abtasten(karte, w, h)
-        val mFokus = median(m, w, h, fx, fy, max(2, w / 24))
+        val mFokus = median(m, w, h, fx0, fy0, max(2, w / 24))
         val anteil = m.count { it > 0.5f } * 100f / (w * h)
-        android.util.Log.i("LiCam-Tempo", "KI-Maske: am Fokus ${"%.2f".format(mFokus)}, ${"%.0f".format(anteil)} % des Bilds")
-        if (mFokus < 0.5f || !Messschalter.kiMaskeAn) return false
+        android.util.Log.i("LiCam-Tempo", "KI-Maske: am Fokus ${"%.2f".format(mFokus)}, ${"%.0f".format(anteil)} % des Bilds${if (getippt) ", getippt" else ""}")
+        if (!Messschalter.kiMaskeAn) return null
+        var fokus = fokus0; var fx = fx0; var fy = fy0
+        if (mFokus < 0.5f) {
+            if (getippt || anteil < 3f) return null
+            val werte = ArrayList<Float>()
+            var sx = 0.0; var sy = 0.0
+            for (i in n.indices) if (m[i] > 0.5f) { werte += n[i]; sx += i % w; sy += i / w }
+            werte.sort()
+            fokus = werte[werte.size / 2]
+            val cx = (sx / werte.size).toFloat(); val cy = (sy / werte.size).toFloat()
+            var best = -1; var bestD = Float.MAX_VALUE
+            for (i in n.indices) if (m[i] > 0.8f) { val d = (i % w - cx) * (i % w - cx) + (i / w - cy) * (i / w - cy); if (d < bestD) { bestD = d; best = i } }
+            if (best < 0) return null
+            fx = best % w; fy = best / w
+            android.util.Log.i("LiCam-Tempo", "KI-Maske: Fokus aufs freigestellte Motiv ($fx, $fy), Nähe ${"%.2f".format(fokus)}")
+        }
         for (i in n.indices) {
             val v = n[i]
             val innen = if (v < fokus) fokus else v
             val aussen = if (v <= fokus && v > fokus - MASKE_HINTEN) minOf(v, fokus - MASKE_HINTEN) else v
             n[i] = m[i] * innen + (1 - m[i]) * aussen
         }
-        return true
+        return Triple(fokus, fx, fy)
     }
 
     /** Wie weit hinter dem Fokus außerhalb der Maske noch „am Motiv“ gilt und dorthin geschoben wird. */

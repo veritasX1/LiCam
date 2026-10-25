@@ -40,7 +40,22 @@ class LiveGlas(private val prozessor: GlasProzessor) {
     private val umbau = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> anwenden() }
     // Bildwechsel (Foto 4:3 ↔ Video 16:9, Kamerawechsel) ändert die Abbildung Sensor → Vorschau, sobald der Strom läuft
     private val strom = androidx.lifecycle.Observer<PreviewView.StreamState> {
-        if (it == PreviewView.StreamState.STREAMING) vorschau?.post { anwenden() }
+        if (it == PreviewView.StreamState.STREAMING) vorschau?.post { anwenden(); bildrateWuenschen() }
+    }
+
+    /**
+     * Die Sucheroberfläche liefert 30 Bilder/s und zog das Display auf 60 Hz (Michelle 0.8.21/0.8.22, der Fensterwunsch
+     * allein griff nicht): an der Surface die höchste Rate des Displays wünschen. Loggt dazu die Art der Ansicht.
+     */
+    private fun bildrateWuenschen() {
+        val v = vorschau ?: return
+        val kind = (0 until v.childCount).map { v.getChildAt(it) }.firstOrNull()
+        val hz = v.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: return
+        android.util.Log.i("LiCam-Neu", "Sucher: ${kind?.javaClass?.simpleName}, Anzeige ${v.display?.mode?.refreshRate} Hz, wünsche $hz Hz")
+        val sv = kind as? android.view.SurfaceView ?: return
+        runCatching {
+            sv.holder.surface.setFrameRate(hz, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        }.onFailure { android.util.Log.w("LiCam-Neu", "setFrameRate", it) }
     }
 
     fun verbinden(v: PreviewView) {

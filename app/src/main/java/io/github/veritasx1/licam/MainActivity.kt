@@ -77,8 +77,13 @@ class MainActivity : ComponentActivity() {
             d.supportedModes
                 .filter { it.physicalWidth == jetzt.physicalWidth && it.physicalHeight == jetzt.physicalHeight }
                 .maxByOrNull { it.refreshRate }
-                ?.let { m -> window.attributes = window.attributes.apply { preferredDisplayModeId = m.modeId } }
+                ?.let { m ->
+                    window.attributes = window.attributes.apply { preferredDisplayModeId = m.modeId }
+                    android.util.Log.i("LiCam-Neu", "Anzeige: jetzt ${jetzt.refreshRate} Hz (Modus ${jetzt.modeId}), gewünscht ${m.refreshRate} Hz (Modus ${m.modeId}), " +
+                        "Modi ${d.supportedModes.joinToString { "${it.modeId}:${it.physicalWidth}×${it.physicalHeight}@${it.refreshRate}" }}")
+                }
         }
+        io.github.veritasx1.licam.ui.beobachteFenster(window.decorView)
         einstellungen = Einstellungen(this)
         erlaubt = darf(Manifest.permission.CAMERA)
         setContent {

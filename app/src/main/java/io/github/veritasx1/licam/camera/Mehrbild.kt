@@ -27,8 +27,10 @@ object Mehrbild {
 
     private fun zusammen(jpegs: List<ByteArray>, nacht: Boolean): Bitmap? {
         if (jpegs.isEmpty()) return null
+        val tStart = android.os.SystemClock.elapsedRealtime()
         val bilder = jpegs.mapNotNull { BitmapFactory.decodeByteArray(it, 0, it.size, BitmapFactory.Options().apply { inMutable = false }) }
         if (bilder.isEmpty()) return null
+        android.util.Log.i("LiCam-Tempo", "Mehrbild: ${bilder.size} JPEG entpackt in ${android.os.SystemClock.elapsedRealtime() - tStart} ms")
         val b = bilder.minOf { it.width }
         val h = bilder.minOf { it.height }
         val referenz = bilder.size / 2
@@ -43,6 +45,15 @@ object Mehrbild {
 
         val gewichte = if (nacht) null else gewichteHdr(kleine, versatz.map { (dx, dy) -> (dx / faktor).roundToInt() to (dy / faktor).roundToInt() }, kb, kh)
         kleine.forEach { it.recycle() }
+
+        // Mischen in voller Auflösung auf der GPU (f0faeb77: auf der CPU 12–13 s); geht das nicht, wie bisher hier
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        MehrbildGpu.mischen(bilder, versatz, gewichte, kb, kh, faktor, nacht)?.let { fertig ->
+            android.util.Log.i("LiCam-Tempo", "Mehrbild GPU ${fertig.width}×${fertig.height} in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+            bilder.forEach { it.recycle() }
+            return fertig
+        }
+        android.util.Log.i("LiCam-Tempo", "Mehrbild GPU nicht möglich, CPU")
 
         val aus = Bitmap.createBitmap(b, h, Bitmap.Config.ARGB_8888)
         val zeilen = bilder.map { IntArray(it.width) }

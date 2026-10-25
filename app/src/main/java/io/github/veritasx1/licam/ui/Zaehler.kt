@@ -33,6 +33,21 @@ object Zaehler {
     }
 }
 
+/**
+ * Zählt vor jedem Zeichnen des Fensters, welche Views sich geändert haben (V:Klasse, View.isDirty) – findet Bilder,
+ * die nicht aus Compose kommen (Michelle 0.8.22: in Ruhe ≈ 15 Bilder/s ohne eine C:- oder D:-Zeile).
+ */
+fun beobachteFenster(wurzel: android.view.View) {
+    wurzel.viewTreeObserver.addOnDrawListener {
+        Zaehler.zaehle("F:Bild")
+        fun gehe(v: android.view.View) {
+            if (v.isDirty) Zaehler.zaehle("V:" + v.javaClass.simpleName)
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) gehe(v.getChildAt(i))
+        }
+        gehe(wurzel)
+    }
+}
+
 /** Zählt jedes Neuzusammensetzen der umgebenden Composable. */
 @Composable
 fun Neu(name: String) {

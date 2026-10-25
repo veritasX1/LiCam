@@ -65,6 +65,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
 
     /** Meldet der Activity, wo der Sucher liegt (Fenster-Pixel); die PreviewView ist eine eigene View unter Compose. */
     var sucherLage: ((android.graphics.Rect?) -> Unit)? = null
+    /** Unterkante des Sucherbilds im Fenster (px) – das Werkzeugblatt blendet dort weich über (e0ea79a3). */
+    var sucherUnten = 0f
 
     /** Liquid Glass im Kamerastrom (e0ea79a3): Brechung und Unschärfe zeichnet die GPU mit jedem Sucherbild. */
     val glasProzessor = GlasProzessor()

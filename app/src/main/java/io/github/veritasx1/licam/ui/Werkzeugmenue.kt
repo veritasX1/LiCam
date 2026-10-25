@@ -42,6 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.layout
@@ -98,6 +101,7 @@ fun Werkzeugmenue(
     }
     val zu by remember { androidx.compose.runtime.derivedStateOf { !offen() && sichtbar.value == 0f } }
     val leiste = einstellungen.leiste(kamera.modus)
+    val blattOben = remember { floatArrayOf(0f) }
     run {
         Box(
             Modifier
@@ -147,6 +151,24 @@ fun Werkzeugmenue(
                     // Helligkeit × 0,56, Kontrast × 0,25), gerechnet im Kamerastrom
                     .padding(start = 6.dp, end = 6.dp, bottom = 8.dp)
                     .glas(RoundedCornerShape(40.dp), druecken = false, blatt = true)
+                    // Unter dem Blatt endet das Kamerabild hart an der Sucherkante, darunter ist Schwarz; über die Kante der
+                    // Sucheransicht kann der Kamerastrom nicht weichzeichnen – hier ein weicher Übergang (Olaf: „der schwarze
+                    // Streifen im •••-Blatt ist nicht weichgezeichnet“)
+                    .onGloballyPositioned { blattOben[0] = it.positionInWindow().y }
+                    .drawBehind {
+                        val kante = kamera.sucherUnten - blattOben[0]
+                        if (kante > 0f && kante < size.height) {
+                            val weich = 28.dp.toPx()
+                            drawRect(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    0f to Color.Transparent, 1f to Color(0xD90B0B0D),
+                                    startY = kante - weich, endY = kante + weich,
+                                ),
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, (kante - weich).coerceAtLeast(0f)),
+                                size = androidx.compose.ui.geometry.Size(size.width, size.height - (kante - weich).coerceAtLeast(0f)),
+                            )
+                        }
+                    }
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                     .pointerInput(Unit) {
                         var summe = 0f

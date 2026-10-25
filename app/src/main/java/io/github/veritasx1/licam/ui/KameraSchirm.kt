@@ -265,6 +265,7 @@ private fun KameraInhalt(
                     val p = c.positionInWindow()
                     val x = p.x.roundToInt(); val y = p.y.roundToInt()
                     kamera.sucherLage?.invoke(android.graphics.Rect(x, y, x + c.size.width, y + c.size.height))
+                    kamera.sucherUnten = (y + c.size.height).toFloat()
                 },
             )
         }
@@ -508,7 +509,8 @@ private fun KameraInhalt(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .graphicsLayer { alpha = unten.value }
+                // ModulateAlpha: kein Zwischenpuffer für die ganze Spalte samt Glasknöpfen je Animationsbild
+                .graphicsLayer { alpha = unten.value; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }
                 .navigationBarsPadding()
                 .padding(bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

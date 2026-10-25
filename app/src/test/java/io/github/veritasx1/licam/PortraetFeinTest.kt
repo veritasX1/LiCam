@@ -32,12 +32,22 @@ class PortraetSpanneTest {
     @Test
     fun spanneFolgtSchraegerFlaeche() {
         val w = 64; val h = 48
-        // Hintergrund 0,1; Motiv x 20…44: schräg von 0,6 (links) bis 0,8 (rechts)
-        val n = FloatArray(w * h) { i -> val x = i % w; if (x in 20..44) 0.6f + 0.2f * (x - 20) / 24f else 0.1f }
+        // Hintergrund 0,1; Motiv x 20…44: schräg von 0,6 (links) bis 0,72 (rechts)
+        val n = FloatArray(w * h) { i -> val x = i % w; if (x in 20..44) 0.6f + 0.12f * (x - 20) / 24f else 0.1f }
         val fokus = n[24 * w + 22]
         val (vorn, hinten) = Portraet.motivSpanne(n, w, h, 22, 24, fokus)
-        // vorn bis 0,8 (+ Rand), hinten bis 0,6; der Hintergrund (0,1) gehört nicht dazu
-        assertEquals(0.8f - fokus + 0.04f, vorn, 0.02f)
+        // vorn bis 0,72 (+ Rand), hinten bis 0,6; der Hintergrund (0,1) gehört nicht dazu
+        assertEquals(0.72f - fokus + 0.04f, vorn, 0.02f)
         assertEquals(0.06f, hinten, 0.02f)
+    }
+
+    @Test
+    fun rampeWirdBegrenzt() {
+        // flache Rampe über das ganze Bild (Michelle 0.8.72): Zone darf nicht bis an den Rand wachsen
+        val w = 64; val h = 48
+        val n = FloatArray(w * h) { i -> 0.1f + 0.8f * (i % w) / 63f }
+        val (vorn, hinten) = Portraet.motivSpanne(n, w, h, 32, 24, n[24 * w + 32])
+        assertEquals(0.20f, vorn, 0.001f)
+        assertEquals(0.10f, hinten, 0.001f)
     }
 }

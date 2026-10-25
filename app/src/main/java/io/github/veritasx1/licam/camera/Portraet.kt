@@ -20,6 +20,8 @@ import kotlin.math.sqrt
 object Portraet {
     /** Breite der Tiefenkarte; die Höhe folgt dem Seitenverhältnis des Hauptbilds. */
     const val TIEFE_BREITE = 256
+    private const val ZONE_VORN_MAX = 0.20f
+    private const val ZONE_HINTEN_MAX = 0.10f
 
     /**
      * Ergebnis: Nähe 0 (Hintergrund) … 1 (am nächsten) je Punkt der kleinen Karte, dazu die Nähe am Fokuspunkt und die
@@ -276,8 +278,9 @@ object Portraet {
     /**
      * Schärfezone aus der Tiefenspanne des Motivs (Michelles Recherche Punkt 3; 0.8.63/0.8.71: Kartonfront und das
      * Steckbild 2 cm vor der Tasse wurden weich): Vom Fokuspunkt aus wächst ein Bereich über stetige Übergänge
-     * (Nachbar höchstens 0,03 anders, insgesamt höchstens 0,35 vom Fokus) – eine schräge Fläche oder ein Ding, das am
-     * Motiv hängt, gehört dazu, ein Sprung zum Hintergrund nicht. Spanne = 2.–98. Perzentil, mit Rand; begrenzt.
+     * (Nachbar höchstens 0,03 anders) – eine schräge Fläche oder ein Ding, das am Motiv hängt, gehört dazu, ein Sprung
+     * zum Hintergrund nicht. Spanne = 2.–98. Perzentil, mit Rand. Hart begrenzt auf vorn ≤ 0,20 / hinten ≤ 0,10 (Michelle
+     * 0.8.72: über die flache Tiefenrampe Regal → Tasse → Karton wuchs der Bereich auf 79 % des Bilds, Regal scharf).
      */
     internal fun motivSpanne(n: FloatArray, w: Int, h: Int, fx: Int, fy: Int, fokus: Float): Pair<Float, Float> {
         val drin = BooleanArray(w * h)
@@ -294,15 +297,15 @@ object Portraet {
                 val xx = x + intArrayOf(1, -1, 0, 0)[k]; val yy = y + intArrayOf(0, 0, 1, -1)[k]
                 if (xx !in 0 until w || yy !in 0 until h) continue
                 val j = yy * w + xx
-                if (drin[j] || abs(n[j] - n[i]) > 0.03f || abs(n[j] - fokus) > 0.35f) continue
+                if (drin[j] || abs(n[j] - n[i]) > 0.03f || n[j] - fokus > ZONE_VORN_MAX || fokus - n[j] > ZONE_HINTEN_MAX) continue
                 drin[j] = true; stapel[oben++] = j
             }
         }
         werte.sort()
         val lo = werte[(werte.size * 0.02f).toInt().coerceAtMost(werte.size - 1)]
         val hi = werte[(werte.size * 0.98f).toInt().coerceAtMost(werte.size - 1)]
-        val vorn = (hi - fokus + 0.04f).coerceIn(0.10f, 0.35f)
-        val hinten = (fokus - lo + 0.03f).coerceIn(0.06f, 0.25f)
+        val vorn = (hi - fokus + 0.04f).coerceIn(0.10f, ZONE_VORN_MAX)
+        val hinten = (fokus - lo + 0.03f).coerceIn(0.06f, ZONE_HINTEN_MAX)
         return vorn to hinten
     }
 

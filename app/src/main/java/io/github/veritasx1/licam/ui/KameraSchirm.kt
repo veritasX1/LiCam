@@ -299,12 +299,17 @@ private fun KameraInhalt(
                     }
                 },
         ) {
-            // Stil live im Sucher (K11): Farbmatrix als RenderEffect auf der TextureView-Vorschau
-            val stilEffekt = remember(kamera.stil, kamera.stilTon, kamera.stilFarbe, kamera.stilPalette) {
+            // Stil live im Sucher (K11): Farbmatrix im Kamerastrom (GlasProzessor); nur ohne Glas-Effekt (TextureView)
+            // als RenderEffect auf der Vorschau
+            val stilMatrix = remember(kamera.stil, kamera.stilTon, kamera.stilFarbe, kamera.stilPalette) {
                 if (kamera.stil.neutral(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)) null
-                else android.graphics.RenderEffect.createColorFilterEffect(
-                    android.graphics.ColorMatrixColorFilter(kamera.stil.matrix(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)),
-                ).asComposeRenderEffect()
+                else kamera.stil.matrix(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)
+            }
+            androidx.compose.runtime.SideEffect { kamera.glasProzessor.setzeStil(stilMatrix?.array) }
+            val stilEffekt = remember(stilMatrix) {
+                stilMatrix?.takeIf { !io.github.veritasx1.licam.camera.Messschalter.glaseffekt }?.let {
+                    android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(it)).asComposeRenderEffect()
+                }
             }
             AndroidView({ kamera.vorschau }, Modifier.fillMaxSize().graphicsLayer { renderEffect = stilEffekt })
             if (einstellungen.raster) Raster()
@@ -468,10 +473,14 @@ private fun KameraInhalt(
         }
 
         // ---------- unten ----------
+        // Unter dem offenen Werkzeugblatt ist am iPhone nichts zu sehen (Michelle 0.8.20: Auslöser, Moduskapsel und
+        // Miniatur schienen scharf durch das Blatt)
+        val unten by animateFloatAsState(if (z.menue) 0f else 1f, tween(160), label = "unten")
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .graphicsLayer { alpha = unten }
                 .navigationBarsPadding()
                 .padding(bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -992,19 +1001,36 @@ private fun Raster() {
     }
 }
 
-/** Wasserwaage: Linie in der Mitte, gelb und durchgehend, sobald das Gerät gerade ist (Einstellungen › Wasserwaage). */
+/**
+ * Wasserwaage: Linie in der Mitte, gelb und durchgehend, sobald das Gerät gerade ist (Einstellungen › Wasserwaage).
+ * Liegt das Telefon flach (Blick nach unten oder oben), zeigt sie wie das iPhone ein Fadenkreuz: ein festes in der
+ * Mitte und ein zweites, das der Neigung folgt; deckungsgleich werden beide zu einem gelben (Michelle 0.8.20).
+ */
 @Composable
 private fun Wasserwaage() {
     val context = LocalContext.current
     var winkel by remember { mutableFloatStateOf(0f) }
     var roh by remember { mutableFloatStateOf(0f) }
+    var neigung by remember { mutableStateOf(Offset.Zero) }   // Grad um x/y, nur flach liegend
+    var flach by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         val sm = context.getSystemService(SensorManager::class.java)
         val sensor = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val hoerer = object : SensorEventListener {
             override fun onSensorChanged(e: SensorEvent) {
                 // Hochformat: Neigung um die Blickachse; im Querformat zählt die andere Achse
-                val (x, y) = e.values[0] to e.values[1]
+                val (x, y, zz) = Triple(e.values[0], e.values[1], e.values[2])
+                val g = kotlin.math.sqrt(x * x + y * y + zz * zz).coerceAtLeast(0.1f)
+                // flach: Schwerkraft fast ganz auf z (mit Abstand gegen Springen um 70°/60°)
+                val zAnteil = abs(zz) / g
+                flach = if (flach) zAnteil > 0.87f else zAnteil > 0.94f
+                if (flach) {
+                    neigung = Offset(
+                        Math.toDegrees(kotlin.math.asin((x / g).toDouble())).toFloat(),
+                        Math.toDegrees(kotlin.math.asin((y / g).toDouble())).toFloat(),
+                    )
+                    return
+                }
                 val r = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
                 roh = r
                 winkel = if (abs(r) > 45f && abs(r) < 135f) r - 90f * kotlin.math.sign(r) else if (abs(r) >= 135f) r - 180f * kotlin.math.sign(r) else r
@@ -1013,6 +1039,33 @@ private fun Wasserwaage() {
         }
         sensor?.let { sm.registerListener(hoerer, it, SensorManager.SENSOR_DELAY_UI) }
         onDispose { sm?.unregisterListener(hoerer) }
+    }
+    if (flach) {
+        val gerade = neigung.getDistance() < 1f
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(120.dp)) {
+                val mitte = Offset(size.width / 2, size.height / 2)
+                val arm = 9.dp.toPx()
+                val strich = 1.5.dp.toPx()
+                fun kreuz(m: Offset, c: Color) {
+                    drawLine(c, m - Offset(arm, 0f), m + Offset(arm, 0f), strich)
+                    drawLine(c, m - Offset(0f, arm), m + Offset(0f, arm), strich)
+                }
+                if (gerade) {
+                    kreuz(mitte, KameraGelb)
+                } else {
+                    // 2,5 dp je Grad, höchstens bis an den Rand
+                    val schub = Offset(-neigung.x, neigung.y) * 2.5.dp.toPx()
+                    val m = mitte + Offset(
+                        schub.x.coerceIn(-size.width / 2, size.width / 2),
+                        schub.y.coerceIn(-size.height / 2, size.height / 2),
+                    )
+                    kreuz(mitte, Color.White.copy(alpha = 0.6f))
+                    kreuz(m, Color.White)
+                }
+            }
+        }
+        return
     }
     val gerade = abs(winkel) < 1f
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

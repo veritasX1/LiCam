@@ -45,6 +45,12 @@ class GlasProzessor : SurfaceProcessor {
     /** Randband, größter Versatz und Unschärfe (σ) in Pixeln der Vorschau, Sättigung als Faktor. */
     @Volatile private var werte = floatArrayOf(0f, 0f, 0f, 1f)
 
+    /** Stil (K11) als Farbmatrix für den ganzen Sucher; vorher RenderEffect auf der TextureView. */
+    @Volatile private var stil: FloatArray? = null
+
+    /** [matrix]: android.graphics.ColorMatrix (4 × 5, Versatz 0–255) oder null = unverändert. */
+    fun setzeStil(matrix: FloatArray?) { stil = matrix }
+
     fun setze(flaechen: FloatArray, sensorZuAnsicht: Matrix?, band: Float, staerke: Float, sigma: Float, saettigung: Float) {
         this.flaechen = flaechen
         this.sensorZuAnsicht = sensorZuAnsicht
@@ -179,6 +185,14 @@ class GlasProzessor : SurfaceProcessor {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textur)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uBild"), 0)
+        val m = stil
+        // ColorMatrix zeilenweise (R' = a R + b G + c B + d A + e/255) → GLSL mat4 spaltenweise + Versatz
+        val farbe = if (m == null || m.size < 20) EINHEIT else floatArrayOf(
+            m[0], m[5], m[10], m[15], m[1], m[6], m[11], m[16], m[2], m[7], m[12], m[17], m[3], m[8], m[13], m[18],
+        )
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(p, "uFarbe"), 1, false, farbe, 0)
+        if (m == null || m.size < 20) GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uVersatz"), 0f, 0f, 0f, 0f)
+        else GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uVersatz"), m[4] / 255f, m[9] / 255f, m[14] / 255f, m[19] / 255f)
     }
 
     /** EGL und Shader beim ersten Strom; schlägt etwas fehl, bekommt die Vorschau ihr Bild ohne diesen Umweg nicht. */
@@ -248,6 +262,7 @@ class GlasProzessor : SurfaceProcessor {
 
     companion object {
         private const val MAX = 12
+        private val EINHEIT = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
 
         private const val ECKEN = """
             attribute vec2 aOrt;
@@ -266,8 +281,10 @@ class GlasProzessor : SurfaceProcessor {
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
             uniform samplerExternalOES uBild;
+            uniform mat4 uFarbe;
+            uniform vec4 uVersatz;
             varying vec2 vTex;
-            void main() { gl_FragColor = texture2D(uBild, vTex); }
+            void main() { gl_FragColor = clamp(uFarbe * texture2D(uBild, vTex) + uVersatz, 0.0, 1.0); }
         """
 
         /**
@@ -288,6 +305,8 @@ class GlasProzessor : SurfaceProcessor {
             uniform float uArten[12];
             uniform int uAnzahl;
             uniform vec4 uWerte;
+            uniform mat4 uFarbe;
+            uniform vec4 uVersatz;
             varying vec2 vTex;
             varying vec2 vRoh;
 
@@ -296,7 +315,7 @@ class GlasProzessor : SurfaceProcessor {
                 return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
             }
 
-            vec4 hol(vec2 roh) { return texture2D(uBild, (uTex * vec4(roh, 0.0, 1.0)).xy); }
+            vec4 hol(vec2 roh) { return clamp(uFarbe * texture2D(uBild, (uTex * vec4(roh, 0.0, 1.0)).xy) + uVersatz, 0.0, 1.0); }
 
             // Versatz in Pixeln der Vorschau → Rohkoordinate des Puffers (y nach oben)
             vec2 roh(vec2 dv) {
@@ -350,7 +369,7 @@ class GlasProzessor : SurfaceProcessor {
                     gl_FragColor = vec4(clamp(mix(vec3(l), c.rgb, uWerte.w), 0.0, 1.0), 1.0);
                     return;
                 }
-                gl_FragColor = texture2D(uBild, vTex);
+                gl_FragColor = clamp(uFarbe * texture2D(uBild, vTex) + uVersatz, 0.0, 1.0);
             }
         """
     }

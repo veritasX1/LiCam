@@ -58,8 +58,9 @@ import kotlin.math.roundToInt
 class Kamera(private val context: Context, private val owner: LifecycleOwner, private val einstellungen: Einstellungen) {
     val vorschau = PreviewView(context).apply {
         scaleType = PreviewView.ScaleType.FILL_CENTER
-        // TextureView: lässt sich von Compose beschneiden und abrunden (Bildrahmen 1:1/4:3)
-        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        // SurfaceView (Michelle 0.8.20: mit TextureView zeichnete jedes Kamerabild die ganze Oberfläche neu, 14 % Ruckler
+        // in Ruhe). Glas und Stil rechnet der GlasProzessor im Strom; ohne Glas-Effekt bleibt es bei der TextureView.
+        implementationMode = if (Messschalter.glaseffekt) PreviewView.ImplementationMode.PERFORMANCE else PreviewView.ImplementationMode.COMPATIBLE
     }
 
     /** Liquid Glass im Kamerastrom (e0ea79a3): Brechung und Unschärfe zeichnet die GPU mit jedem Sucherbild. */
@@ -131,6 +132,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     var mehrbildFertig by mutableIntStateOf(-1)
         private set
     var mehrbildGesamt by mutableIntStateOf(0)
+    /** Tipps während einer laufenden Reihe; jede wird danach aufgenommen (f0faeb77). */
+    private var vorgemerkt = 0
         private set
     /** Wie viele HDR-/Nachtbilder noch im Hintergrund verrechnet werden (drehender Bogen auf der Miniatur). */
     var rechnet by mutableIntStateOf(0)
@@ -318,7 +321,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Foto mit Auslöser, Lautstärketaste oder Timer. */
     fun foto(fertig: (Uri?) -> Unit = {}) {
         val capture = foto ?: return
-        if (mehrbildFertig >= 0) return
+        // f0faeb77 (Michelle: „3 Tipps → 2 Fotos“): läuft noch eine Reihe, wird der Tipp vorgemerkt statt verworfen
+        if (mehrbildFertig >= 0) { vorgemerkt++; return }
         if (modus == Modus.FOTO && (nachtAktiv || hdr)) {
             mehrbild(capture, nacht = nachtAktiv)
             return
@@ -331,9 +335,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             letzte = Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true)
         }
         Log.i("LiCam-Lage", "Foto: Drehung $drehung, ImageCapture ${capture.targetRotation}")
+        val tFoto = android.os.SystemClock.elapsedRealtime()
         capture.takePicture(ausgabe(), arbeiter, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                val tGesichert = android.os.SystemClock.elapsedRealtime()
                 gestalten(output.savedUri)
+                Log.i(TEMPO, "Foto: gesichert nach ${tGesichert - tFoto} ms, Stil ${android.os.SystemClock.elapsedRealtime() - tGesichert} ms")
                 output.savedUri?.let { uri -> runCatching {
                     context.contentResolver.openInputStream(uri)?.use { s ->
                         val e = androidx.exifinterface.media.ExifInterface(s)
@@ -360,9 +367,15 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     private fun mehrbild(capture: ImageCapture, nacht: Boolean) {
         val schritt = belichtungSchritt.takeIf { it > 0f } ?: return foto0(capture)
         val zweiEv = (2f / schritt).roundToInt()
+        // f0faeb77: zuerst das normal belichtete Bild ohne Umstellen (der Augenblick des Tipps), dann −2 und +2 EV.
+        // Verrechnet wird in der Reihenfolge −2/0/+2 (Mehrbild richtet auf das mittlere aus).
         val reihe: List<Int?> = if (nacht) List(4) { null }
-        else listOf(-zweiEv, 0, zweiEv).map { (belichtung + it).coerceIn(belichtungMin, belichtungMax) }
+        else listOf(null, -zweiEv, zweiEv).map { e -> e?.let { (belichtung + it).coerceIn(belichtungMin, belichtungMax) } }
         val vorher = belichtung
+        // Ohne Blitz: mit „Automatisch“ lief vor jeder Einzelaufnahme die Vorblitz-Messung (AE-Precapture)
+        val blitzVorher = capture.flashMode
+        if (!nacht) capture.flashMode = ImageCapture.FLASH_MODE_OFF
+        val t0 = android.os.SystemClock.elapsedRealtime()
         val bilder = ArrayList<ByteArray>()
         var drehungBild = 0
         var zuschnitt: android.graphics.RectF? = null   // Anteil des Bilds im eingestellten Format (16:9 …)
@@ -378,16 +391,22 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         fun weiter(i: Int) {
             if (i >= reihe.size) {
                 camera?.cameraControl?.setExposureCompensationIndex(vorher)
+                capture.flashMode = blitzVorher
+                Log.i(TEMPO, "Reihe ${reihe.size} Bilder in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
                 // Aufnahme fertig: gleich weiter fotografieren, verrechnet wird im Hintergrund (Michelle 0.6.0)
                 mehrbildFertig = -1
                 rechnet++
-                verrechnen(bilder, nacht, drehungBild, ausgeloest, zuschnitt)
+                val geordnet = if (!nacht && bilder.size == 3) listOf(bilder[1], bilder[0], bilder[2]) else bilder
+                verrechnen(geordnet, nacht, drehungBild, ausgeloest, zuschnitt)
+                if (vorgemerkt > 0) { vorgemerkt--; haupt.execute { foto() } }
                 return
             }
             val ev = reihe[i]
             val aufnehmen = {
+                val tBild = android.os.SystemClock.elapsedRealtime()
                 capture.takePicture(arbeiter, object : ImageCapture.OnImageCapturedCallback() {
                     override fun onCaptureSuccess(image: androidx.camera.core.ImageProxy) {
+                        Log.i(TEMPO, "Mehrbild $i (EV ${ev ?: "±0"}): ${android.os.SystemClock.elapsedRealtime() - tBild} ms, ${image.width}×${image.height}")
                         val puffer = image.planes[0].buffer
                         bilder += ByteArray(puffer.remaining()).also { puffer.get(it) }
                         drehungBild = image.imageInfo.rotationDegrees
@@ -409,9 +428,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 })
             }
             if (ev != null) {
-                // Belichtung umstellen und kurz einschwingen lassen
-                camera?.cameraControl?.setExposureCompensationIndex(ev)
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ aufnehmen() }, 350)
+                // Belichtung umstellen; aufnehmen, sobald die Kamera sie übernommen hat (höchstens 350 ms wie bisher)
+                val zukunft = camera?.cameraControl?.setExposureCompensationIndex(ev)
+                var los = false
+                val einmal = Runnable { if (!los) { los = true; aufnehmen() } }
+                zukunft?.addListener(einmal, haupt)
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(einmal, 350)
             } else {
                 aufnehmen()
             }
@@ -428,6 +450,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
 
     private fun verrechnen(bilder: List<ByteArray>, nacht: Boolean, drehungBild: Int, ausgeloest: Long, zuschnitt: android.graphics.RectF?) {
         rechenArbeiter.execute {
+            val tRechnen = android.os.SystemClock.elapsedRealtime()
             val bild = runCatching { if (nacht) Mehrbild.nacht(bilder) else Mehrbild.hdr(bilder) }
                 .onFailure { Log.w(TAG, "Mehrbild nicht verrechnet", it) }.getOrNull()
                 ?.let { b -> zuschneiden(b, zuschnitt) }
@@ -472,6 +495,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                     gestalten(uri)
                 }
             }
+            Log.i(TEMPO, "Verrechnet und gesichert in ${android.os.SystemClock.elapsedRealtime() - tRechnen} ms")
             ladeLetzte()
             haupt.execute { rechnet = (rechnet - 1).coerceAtLeast(0) }
         }
@@ -1046,6 +1070,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
 
     companion object {
         private const val TAG = "LiCam"
+        /** Zeitmessung der Aufnahme (f0faeb77): adb logcat -s LiCam-Tempo */
+        private const val TEMPO = "LiCam-Tempo"
         /** Obergrenze einer Serie, damit ein vergessener Finger nicht den Speicher füllt. */
         const val SERIE_MAX = 999
     }

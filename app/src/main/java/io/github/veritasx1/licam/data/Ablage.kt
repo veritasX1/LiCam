@@ -23,17 +23,21 @@ object Ablage {
     const val ORDNER = "LiCam"
     private val relativ = "${Environment.DIRECTORY_DCIM}/$ORDNER"
 
-    fun name(video: Boolean): String =
-        (if (video) "VID_" else "IMG_") + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date())
+    /** Name nach dem Augenblick des Auslösens [zeit] – nicht nach dem Speichern (3579c4a5: HDR lag 17 s daneben). */
+    fun name(video: Boolean, zeit: Long = System.currentTimeMillis()): String =
+        (if (video) "VID_" else "IMG_") + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date(zeit))
 
-    fun fotoWerte(): ContentValues = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, name(false))
+    /** [zeit]: wann ausgelöst wurde – Dateiname und MediaStore DATE_TAKEN (sonst NULL, Galerien raten dann ein Datum). */
+    fun fotoWerte(zeit: Long = System.currentTimeMillis()): ContentValues = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name(false, zeit))
         put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
         put(MediaStore.MediaColumns.RELATIVE_PATH, relativ)
+        put(MediaStore.MediaColumns.DATE_TAKEN, zeit)
     }
 
-    fun videoWerte(): ContentValues = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, name(true))
+    fun videoWerte(zeit: Long = System.currentTimeMillis()): ContentValues = ContentValues().apply {
+        put(MediaStore.MediaColumns.DATE_TAKEN, zeit)
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name(true, zeit))
         put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
         put(MediaStore.MediaColumns.RELATIVE_PATH, relativ)
     }

@@ -13,6 +13,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import li.material.spec
+import androidx.compose.ui.composed
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -124,6 +126,18 @@ private class Zustand {
  * Hauptbildschirm wie die iOS-26/27-Kamera (Recherche 1.2/1.3, K1–K4): Sucher, oben links Videoformat, oben rechts Blitz
  * und Menüknopf, unten Zoomstufen über dem Auslöser, Miniatur links, Kamerawechsel rechts, Moduskapsel darunter.
  */
+/**
+ * Wie die iPhone-Kamera (785cf80c, Olaf 25.10.: „wenn ich das telefon quer halte drehen auch die elemente nicht“): der
+ * Bildschirm bleibt im Hochformat, Symbole, Zoomstufen und Miniatur drehen sich weich um 90° mit der Lage des Telefons.
+ */
+private val LokalDrehung = androidx.compose.runtime.compositionLocalOf { 0f }
+
+/** Dreht ein Bedienelement mit der Lage (aufrecht für den, der das Telefon quer hält). */
+private fun Modifier.mitLage(): Modifier = composed {
+    val winkel = LokalDrehung.current
+    graphicsLayer { rotationZ = winkel }
+}
+
 @Composable
 fun KameraSchirm(
     kamera: Kamera,
@@ -135,7 +149,15 @@ fun KameraSchirm(
     // Liquid Glass bricht das Livebild (Olaf 23.10.): eine Quelle für alle Glasflächen dieses Bildschirms
     val liveGlas = remember { LiveGlas() }
     LiveGlasQuelle(liveGlas, kamera.vorschau)
-    androidx.compose.runtime.CompositionLocalProvider(LocalLiveGlas provides liveGlas) {
+    // Lage → Winkel der Bedienelemente: links gedreht (ROTATION_90) +90°, rechts gedreht (ROTATION_270) −90°; kopfüber
+    // bleibt aufrecht wie am iPhone. Weich mit der Feder aus LiMaterial.
+    val ziel = when (kamera.drehung) {
+        android.view.Surface.ROTATION_90 -> 90f
+        android.view.Surface.ROTATION_270 -> -90f
+        else -> 0f
+    }
+    val winkel by animateFloatAsState(ziel, li.material.LiBewegung.KNAPP.spec(), label = "lage")
+    androidx.compose.runtime.CompositionLocalProvider(LocalLiveGlas provides liveGlas, LokalDrehung provides winkel) {
         KameraInhalt(kamera, einstellungen, zuEinstellungen, zurAnsicht, ausloeser)
     }
 }
@@ -322,25 +344,37 @@ private fun KameraInhalt(
                     // Videoformat oben links antippen (H-Video); hier wechselt ein Tipp durch die Auflösungen
                     // „HD ᴿᴱˢ · 30 ᶠᴾˢ“ wie am iPhone: Einheiten klein und hochgestellt
                     val klein = androidx.compose.ui.text.SpanStyle(fontSize = 8.sp, baselineShift = androidx.compose.ui.text.style.BaselineShift.Superscript)
-                    BasicText(
-                        androidx.compose.ui.text.buildAnnotatedString {
-                            append(when (einstellungen.videoQualitaet) { VideoQualitaet.HD -> "720"; VideoQualitaet.FHD -> "HD"; VideoQualitaet.UHD -> "4K" })
-                            withStyle(klein) { append(" RES") }
-                            append("  ·  ")
-                            append((if (kamera.modus == Modus.ZEITLUPE) kamera.zeitlupeFps else 30).toString())
-                            withStyle(klein) { append(" FPS") }
-                        },
-                        Modifier
-                            .align(Alignment.CenterStart)
-                            .glas(RoundedCornerShape(50))
-                            .clickable {
+                    // Wie am iPhone: Tipp auf die Auflösung = HD ↔ 4K, Tipp auf die Bildrate = 30 ↔ 60 (d71a4216)
+                    Row(
+                        Modifier.align(Alignment.CenterStart).glas(RoundedCornerShape(50)).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText(
+                            androidx.compose.ui.text.buildAnnotatedString {
+                                append(when (einstellungen.videoQualitaet) { VideoQualitaet.HD -> "720"; VideoQualitaet.FHD -> "HD"; VideoQualitaet.UHD -> "4K" })
+                                withStyle(klein) { append(" RES") }
+                            },
+                            Modifier.clickable {
                                 // wie am iPhone nur HD (1080p) ↔ 4K; 720p gibt es in den Einstellungen (Michelle 0.7.0)
                                 einstellungen.videoQualitaet = if (einstellungen.videoQualitaet == VideoQualitaet.UHD) VideoQualitaet.FHD else VideoQualitaet.UHD
                                 kamera.neuBinden()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        style = weiss,
-                    )
+                            }.padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                            style = weiss,
+                        )
+                        BasicText("·", style = weiss)
+                        BasicText(
+                            androidx.compose.ui.text.buildAnnotatedString {
+                                append((if (kamera.modus == Modus.ZEITLUPE) kamera.zeitlupeFps else kamera.videoFps).toString())
+                                withStyle(klein) { append(" FPS") }
+                            },
+                            Modifier.clickable(enabled = kamera.modus == Modus.VIDEO && kamera.kann60) {
+                                einstellungen.video60 = !einstellungen.video60
+                                if (einstellungen.video60 && einstellungen.videoQualitaet == VideoQualitaet.UHD) einstellungen.videoQualitaet = VideoQualitaet.FHD
+                                kamera.neuBinden()
+                            }.padding(start = 4.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                            style = weiss,
+                        )
+                    }
                 }
                 // Werkzeuge über dem Rahmen (iOS 27, K8): je Modus anpassbar; lang drücken = bearbeiten
                 Row(
@@ -538,7 +572,7 @@ private fun Knopf(
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
-    ) { SymbolBild(symbol, groesse = groesse, farbe = farbe) }
+    ) { Box(Modifier.mitLage()) { SymbolBild(symbol, groesse = groesse, farbe = farbe) } }
 }
 
 @Composable
@@ -560,6 +594,7 @@ private fun Miniatur(kamera: Kamera, modifier: Modifier, zurAnsicht: () -> Unit)
     Box(
         modifier
             .size(48.dp)
+            .mitLage()
             .clip(CircleShape)
             .background(Color(0x33FFFFFF))
             .border(1.dp, Color(0x66FFFFFF), CircleShape)
@@ -738,7 +773,7 @@ private fun Zoomstufen(kamera: Kamera, z: Zustand) {
                     .clickable { kamera.waehleStufe(s) },
                 contentAlignment = Alignment.Center,
             ) {
-                BasicText(text, style = weiss.copy(color = if (gewaehlt) KameraGelb else Color.White, fontSize = if (gewaehlt) 12.sp else 11.sp))
+                BasicText(text, Modifier.mitLage(), style = weiss.copy(color = if (gewaehlt) KameraGelb else Color.White, fontSize = if (gewaehlt) 12.sp else 11.sp))
             }
         }
     }

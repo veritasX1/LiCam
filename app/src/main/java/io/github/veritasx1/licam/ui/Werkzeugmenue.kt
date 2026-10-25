@@ -14,8 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -393,20 +393,28 @@ private fun Pad(kamera: Kamera) {
                     kamera.stilFarbe = (p.x / size.width * 2f - 1f).coerceIn(-1f, 1f)
                     kamera.stilTon = (1f - p.y / size.height * 2f).coerceIn(-1f, 1f)
                 }
+                // Ein einziger Erkenner (6a67455c): vorher verbrauchte ein zweiter (detectTapGestures für den Doppeltipp)
+                // das Aufsetzen, dieser sah nie eins – kein Tipp setzte den Punkt, und ein Zug schloss das Blatt.
+                var letzterTipp = 0L
                 awaitEachGesture {
-                    val down = awaitFirstDown()
-                    setzen(down.position)
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.uptimeMillis - letzterTipp < viewConfiguration.doubleTapTimeoutMillis) {
+                        kamera.stilTon = 0f; kamera.stilFarbe = 0f   // Doppeltipp = Mitte
+                    } else {
+                        setzen(down.position)
+                    }
                     down.consume()
+                    var gezogen = false
                     while (true) {
                         val e = awaitPointerEvent()
                         val c = e.changes.firstOrNull() ?: break
-                        if (!c.pressed) break
-                        setzen(c.position)
-                        c.consume()
+                        if (!c.pressed) { c.consume(); break }
+                        if (c.positionChanged()) { gezogen = true; setzen(c.position) }
+                        c.consume()   // auch die Bewegung: das Blatt darf sie nicht als „nach unten wischen“ nehmen
                     }
+                    letzterTipp = if (gezogen) 0L else down.uptimeMillis
                 }
-            }
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { kamera.stilTon = 0f; kamera.stilFarbe = 0f }) },
+            },
     ) {
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
             // Raster aus Punkten wie das iOS-Pad

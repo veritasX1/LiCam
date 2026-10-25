@@ -47,6 +47,8 @@ class Einstellungen(context: Context) {
     var lauterFuerSerie by pref("lauter_serie", false)
     var ortsangabe by pref("ortsangabe", false)
     var ausloeserton by pref("ausloeserton", true)
+    /** Video mit 60 statt 30 Bildern je Sekunde, wo das Gerät es kann (d71a4216, iPhone: „HD · 60“). */
+    var video60 by pref("video_60", false)
 
     var letzterModus: Modus
         get() = runCatching { Modus.valueOf(prefs.getString("letzter_modus", null) ?: "") }.getOrDefault(Modus.FOTO)

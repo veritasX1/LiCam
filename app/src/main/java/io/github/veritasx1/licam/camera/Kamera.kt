@@ -170,6 +170,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 drehung = neu
                 foto?.targetRotation = neu
                 video?.targetRotation = neu
+                // Messung 785cf80c (Michelle am g84): kommt die Lage an, und erreicht sie ImageCapture?
+                Log.i("LiCam-Lage", "Lage $grad° → Drehung $neu, ImageCapture ${foto?.targetRotation}")
             }
         }
     }
@@ -201,6 +203,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Höchste Bildrate für die Zeitlupe (0 = das Gerät kann keine ≥ 60 Bilder/s, Modus fehlt dann im Rad). */
     var zeitlupeFps by mutableIntStateOf(0)
         private set
+    /** Kann die Kamera Video mit 60 Bildern je Sekunde (eine Bildrate 60 in ihrer Liste, d71a4216)? */
+    var kann60 by mutableStateOf(false)
+        private set
+
+    /** Die Bildrate des Videos jetzt: 60, wenn gewählt, möglich und nicht 4K (das g84 hat 4K nur mit 30). */
+    val videoFps: Int get() = if (einstellungen.video60 && kann60 && einstellungen.videoQualitaet != VideoQualitaet.UHD) 60 else 30
     /** Zeitlupe oder Zeitraffer wird nach der Aufnahme umgerechnet. */
     var verarbeitet by mutableStateOf(false)
         private set
@@ -318,9 +326,18 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             val s = kante.toFloat() / minOf(b.width, b.height)
             letzte = Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true)
         }
+        Log.i("LiCam-Lage", "Foto: Drehung $drehung, ImageCapture ${capture.targetRotation}")
         capture.takePicture(ausgabe(), arbeiter, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                 gestalten(output.savedUri)
+                output.savedUri?.let { uri -> runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { s ->
+                        val e = androidx.exifinterface.media.ExifInterface(s)
+                        Log.i("LiCam-Lage", "gespeichert: ${e.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_WIDTH)}×" +
+                            "${e.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_LENGTH)}, EXIF-Orientation " +
+                            "${e.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION)}")
+                    }
+                } }
                 ladeLetzte()
                 haupt.execute { fertig(output.savedUri) }
             }
@@ -344,6 +361,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         val vorher = belichtung
         val bilder = ArrayList<ByteArray>()
         var drehungBild = 0
+        val ausgeloest = System.currentTimeMillis()   // 3579c4a5: Name und Datum vom Auslösen, nicht vom Speichern
         mehrbildGesamt = reihe.size
         mehrbildFertig = 0
         rueckmeldung()
@@ -358,7 +376,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 // Aufnahme fertig: gleich weiter fotografieren, verrechnet wird im Hintergrund (Michelle 0.6.0)
                 mehrbildFertig = -1
                 rechnet++
-                verrechnen(bilder, nacht, drehungBild)
+                verrechnen(bilder, nacht, drehungBild, ausgeloest)
                 return
             }
             val ev = reihe[i]
@@ -368,6 +386,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         val puffer = image.planes[0].buffer
                         bilder += ByteArray(puffer.remaining()).also { puffer.get(it) }
                         drehungBild = image.imageInfo.rotationDegrees
+                        Log.i("LiCam-Lage", "Mehrbild $i: rotationDegrees $drehungBild, Drehung $drehung")
                         image.close()
                         haupt.execute { mehrbildFertig = i + 1; weiter(i + 1) }
                     }
@@ -396,7 +415,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         })
     }
 
-    private fun verrechnen(bilder: List<ByteArray>, nacht: Boolean, drehungBild: Int) {
+    private fun verrechnen(bilder: List<ByteArray>, nacht: Boolean, drehungBild: Int, ausgeloest: Long) {
         rechenArbeiter.execute {
             val bild = runCatching { if (nacht) Mehrbild.nacht(bilder) else Mehrbild.hdr(bilder) }
                 .onFailure { Log.w(TAG, "Mehrbild nicht verrechnet", it) }.getOrNull()
@@ -405,11 +424,22 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 ?: bilder.getOrNull(bilder.size / 2)
             if (jpeg != null) {
                 val resolver = context.contentResolver
-                resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, Ablage.fotoWerte())?.let { uri ->
+                resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, Ablage.fotoWerte(ausgeloest))?.let { uri ->
                     resolver.openOutputStream(uri)?.use { it.write(jpeg) }
                     if (bild != null) runCatching {
                         resolver.openFileDescriptor(uri, "rw")?.use { fd ->
                             val exif = androidx.exifinterface.media.ExifInterface(fd.fileDescriptor)
+                            // 3579c4a5: Aufnahmedatum, Hersteller, Belichtung … aus dem mittleren Einzelbild übernehmen
+                            val mitte = bilder.getOrNull(bilder.size / 2)
+                            if (mitte != null) runCatching {
+                                val quelle = androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(mitte))
+                                io.github.veritasx1.licam.data.Stil.EXIF_FELDER.forEach { f -> quelle.getAttribute(f)?.let { exif.setAttribute(f, it) } }
+                            }
+                            if (exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL) == null) {
+                                val stempel = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
+                                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL, stempel)
+                                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME, stempel)
+                            }
                             exif.setAttribute(
                                 androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
                                 when (drehungBild) {
@@ -777,6 +807,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         val videoCapture = VideoCapture.Builder(recorder).setTargetRotation(drehung).apply {
             // Zeitlupe: höchste Bildrate, die das Gerät in einer normalen Sitzung anbietet (K10)
             if (modus == Modus.ZEITLUPE && zeitlupeFps >= 60) setTargetFrameRate(android.util.Range(zeitlupeFps, zeitlupeFps))
+            else if (modus == Modus.VIDEO && !mitVideo && videoFps == 60) setTargetFrameRate(android.util.Range(60, 60))
         }.build()
         val analyse = if (modus == Modus.PANO) {
             // Panorama: Analysebilder 4:3, groß genug für ein scharfes Ergebnis (PanoAufnahme)
@@ -866,6 +897,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (!front) {
             zeitlupeFps = runCatching { cam.cameraInfo.supportedFrameRateRanges.filter { it.upper >= 60 }.maxOfOrNull { it.upper } }
                 .getOrNull() ?: 0
+            kann60 = runCatching { cam.cameraInfo.supportedFrameRateRanges.any { it.lower <= 60 && it.upper >= 60 } }.getOrDefault(false)
         }
         val ev = cam.cameraInfo.exposureState
         belichtungMin = ev.exposureCompensationRange.lower

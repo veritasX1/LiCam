@@ -78,7 +78,8 @@ enum class Stil(val titel: Int, val saettigung: Float, val kontrast: Float, val 
             true
         }.getOrDefault(false)
 
-        private val EXIF_FELDER = listOf(
+        /** Was beim Neuschreiben eines Fotos erhalten bleibt (auch HDR/Nacht übernehmen es, 3579c4a5). */
+        val EXIF_FELDER = listOf(
             ExifInterface.TAG_ORIENTATION, ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL,
             ExifInterface.TAG_DATETIME_DIGITIZED, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_MAKE,
             ExifInterface.TAG_MODEL, ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER,

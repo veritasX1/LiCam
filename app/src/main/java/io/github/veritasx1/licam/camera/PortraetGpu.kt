@@ -127,10 +127,14 @@ internal object PortraetGpu {
     }
 
     /** Anteil am größten Kreis für einen Nähe-Abstand zum Fokus nach vorn – wie kreis() im Shader. */
-    private fun radiusAnteil(d: Float, zone: Float): Float {
-        val t = ((d - zone) / 0.45f).coerceIn(0f, 1f)
-        return t * t * (3 - 2 * t)
-    }
+    private fun radiusAnteil(d: Float, zone: Float): Float = ((d - zone) / VORN_RAMPE).coerceIn(0f, 1f)
+
+    /**
+     * Nach vorn wächst der Kreis linear mit dem Abstand zur Schärfezone (Physik: Radius ∝ Disparitätsabstand) und erst
+     * nach 0,7 ganz – vorher smoothstep über 0,45: was wenige cm vor dem Motiv liegt (Kartonfront, Tisch), war schon
+     * fast voll weich (Michelle 0.8.74: Kartonfront 0,15–0,2).
+     */
+    private const val VORN_RAMPE = 0.7f
 
     /** Größter Wert im Quadrat ±[r], getrennt nach Zeilen und Spalten. */
     private fun maxFilter(q: FloatArray, w: Int, h: Int, r: Int): FloatArray {
@@ -183,7 +187,7 @@ internal object PortraetGpu {
         uniform float uZoneHinten;
         float kreis(float naehe) {
             float d = naehe - uFokus;
-            return uMaxR * (d > 0.0 ? smoothstep(uZoneVorn, uZoneVorn + 0.45, d) : smoothstep(uZoneHinten, uZoneHinten + 0.29, -d));
+            return uMaxR * (d > 0.0 ? clamp((d - uZoneVorn) / 0.7, 0.0, 1.0) : smoothstep(uZoneHinten, uZoneHinten + 0.29, -d));
         }
     """
 

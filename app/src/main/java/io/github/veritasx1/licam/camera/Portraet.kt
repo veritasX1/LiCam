@@ -112,7 +112,7 @@ object Portraet {
         // Blockvergleich entlang einer Achse (±quer), auf 4 Fäden verteilt (Michelle 0.8.31: 10 s); liefert Bestkosten und
         // Versatz. Die Kosten je Versatz (bestes quer) bleiben als Würfel stehen: daraus der Versatz auf Bruchteile eines
         // Bildpunkts (Parabel durch die Nachbarn, wie Pixel 2) – bei 256 px Breite trennen 1 m und unendlich nur ≈ 2 px
-        fun suche(ref: FloatArray, ziel: FloatArray, rx: Float, ry: Float, quer: Int): Pair<FloatArray, FloatArray> {
+        fun suche(ref: FloatArray, ziel: FloatArray, rx: Float, ry: Float, quer: Int, mitSgm: Boolean = true): Pair<FloatArray, FloatArray> {
             val anzahl = 2 * reichweite + 1
             val wuerfel = Array(anzahl) { FloatArray(w * h) { Float.MAX_VALUE } }
             (0 until anzahl).chunked((anzahl + 3) / 4).map { teil ->
@@ -136,7 +136,7 @@ object Portraet {
                     }
                 }
             }.forEach { it.get() }
-            if (Messschalter.portraetSgm) sgm(wuerfel, anzahl, w, h, ref)
+            if (mitSgm && Messschalter.portraetSgm) sgm(wuerfel, anzahl, w, h, ref)
             val best = FloatArray(w * h) { Float.MAX_VALUE }
             val versatz = FloatArray(w * h)
             for (i in 0 until w * h) {
@@ -175,7 +175,11 @@ object Portraet {
         // Links-rechts-Prüfung: dieselbe Suche vom Weitwinkel aus. Wo beide Richtungen nicht zusammenpassen, sieht nur
         // eine Kamera die Stelle (Verdeckungsrand neben dem Motiv) oder der Vergleich hat sich verlaufen (Michelle,
         // Tassentest 0.8.59: rechtes Tassendrittel weich, Schatten über die Kante)
-        val zurueck = suche(b, a, rx, ry, quer).second
+        // Gegenprüfung ohne SGM: sie soll nur Fehlvergleiche und Verdeckung erkennen (Michelle 0.8.74: Tiefe 1,45 s, SGM
+        // je Suche ≈ 0,3 s)
+        val tSuche = android.os.SystemClock.elapsedRealtime()
+        val zurueck = suche(b, a, rx, ry, quer, mitSgm = false).second
+        android.util.Log.i("LiCam-Tempo", "Porträt: Gegenprüfung ${android.os.SystemClock.elapsedRealtime() - tSuche} ms, bis hier ${android.os.SystemClock.elapsedRealtime() - t0} ms")
         val stimmig = BooleanArray(w * h) { i ->
             val x = i % w; val y = i / w
             val d = versatz[i]
@@ -260,6 +264,7 @@ object Portraet {
             }
             } }.forEach { it.get() }
         }
+        android.util.Log.i("LiCam-Tempo", "Porträt: Auffüllen fertig nach ${android.os.SystemClock.elapsedRealtime() - t0} ms")
         val hoechst = naehe.copyOf().also { it.sort() }.let { it[(it.size * 0.98f).toInt().coerceAtMost(it.size - 1)] }.coerceAtLeast(1f)
         for (i in naehe.indices) naehe[i] = (naehe[i] / hoechst).coerceIn(0f, 1f)
 

@@ -256,12 +256,19 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             val fd = result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE) ?: return
             val jetzt = android.os.SystemClock.elapsedRealtime()
             // nach einem Wechsel erst die neue Kamera scharfstellen lassen
-            if (!makroErlaubt || jetzt - makroSeit < 1200) { nahSeit = 0; fernSeit = 0; nahGemeldet = null; weitBezug = 0f; weitProben.clear(); return }
+            // Pendelsperre 2 s nach jedem Wechsel (Michelle 0.8.69: an/aus alle 2,5 s bei 3 cm)
+            if (!makroErlaubt || jetzt - makroSeit < 2000) { nahSeit = 0; fernSeit = 0; nahGemeldet = null; weitBezug = 0f; weitProben.clear(); return }
             if (makroGebunden && weitBezug == 0f) {
+                // Bezug erst, wenn das Ultraweit scharfgestellt hat – vorher steht es noch bei ≈ 0 dpt (Michelle 0.8.69:
+                // Bezug 0,3 statt ≈ 7); mindestens 3 dpt (gemeldet), sonst gilt 3
+                val af = result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE)
+                val scharf = af == android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED ||
+                    af == android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED
+                if (!scharf && jetzt - makroSeit < 5000) return
                 weitProben += fd
                 if (weitProben.size < 8) return
-                weitBezug = weitProben.sorted()[4].coerceAtLeast(0.3f)
-                Log.i(TAG, "Makro: Bezug Ultraweit $weitBezug dpt (gemeldet), zurück unter ${weitBezug * Messschalter.makroAus}")
+                weitBezug = weitProben.sorted()[4].coerceAtLeast(3f)
+                Log.i(TAG, "Makro: Bezug Ultraweit $weitBezug dpt (gemeldet, AF $af), zurück unter ${weitBezug * Messschalter.makroAus}")
             }
             if (makroGebunden && ++makroBilder % 30 == 0) Log.i(TAG, "Makro: Ultraweit-Fokus $fd dpt")
             // Hauptkamera: am Anschlag ihrer Nahgrenze = Motiv zu nah; Ultraweit: unter der Hälfte des Bezugs (≈ doppelter
@@ -270,7 +277,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             if (nah) { fernSeit = 0; if (nahSeit == 0L) nahSeit = jetzt } else { nahSeit = 0; if (fernSeit == 0L) fernSeit = jetzt }
             val melden = when {
                 nah && jetzt - nahSeit >= 500 -> true
-                !nah && jetzt - fernSeit >= (if (makroGebunden) 700 else 1000) -> false
+                // zurück erst nach 1 s durchgehend unter der Schwelle
+                !nah && jetzt - fernSeit >= 1000 -> false
                 else -> return
             }
             if (melden == nahGemeldet) return

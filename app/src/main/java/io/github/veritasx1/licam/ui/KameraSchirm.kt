@@ -81,6 +81,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -221,11 +222,8 @@ private fun KameraInhalt(
     }
     // Zurück schließt zuerst das Menü, nicht die App (Michelle 0.1.0, K3)
     androidx.activity.compose.BackHandler(enabled = z.menue) { z.menue = false }
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
+    // Kein schwarzer Grund hier: darunter liegt der Sucher als eigene View, schwarz ist der Fenstergrund (MainActivity)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val breite = maxWidth
         val video = kamera.modus.video || z.quickTake
         // Sucherrahmen: Foto im gewählten Format, Video 16:9; unter der oberen Leiste, leicht über der Mitte
@@ -254,12 +252,18 @@ private fun KameraInhalt(
             androidx.compose.runtime.SideEffect { kamera.glasProzessor.setzeStil(stilMatrix?.array) }
             val stilEffekt = remember(stilMatrix) {
                 stilMatrix?.takeIf { !io.github.veritasx1.licam.camera.Messschalter.glaseffekt }?.let {
-                    android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(it)).asComposeRenderEffect()
+                    android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(it))
                 }
             }
-            AndroidView(
-                { ctx -> Sucherrahmen(ctx).apply { (kamera.vorschau.parent as? android.view.ViewGroup)?.removeView(kamera.vorschau); addView(kamera.vorschau) } },
-                Modifier.fillMaxSize().graphicsLayer { renderEffect = stilEffekt },
+            // Platzhalter: die PreviewView liegt als eigene View unter Compose (MainActivity), hier nur ihr Rahmen
+            DisposableEffect(Unit) { onDispose { kamera.sucherLage?.invoke(null) } }
+            androidx.compose.runtime.SideEffect { kamera.vorschau.setRenderEffect(stilEffekt) }
+            Box(
+                Modifier.fillMaxSize().onGloballyPositioned { c ->
+                    val p = c.positionInWindow()
+                    val x = p.x.roundToInt(); val y = p.y.roundToInt()
+                    kamera.sucherLage?.invoke(android.graphics.Rect(x, y, x + c.size.width, y + c.size.height))
+                },
             )
         }
         Box(
@@ -797,7 +801,8 @@ private fun Zoomstufen(kamera: Kamera, z: Zustand) {
     }
     // Auf dem eigenen Ultraweitwinkel zählt dessen Faktor (z. B. 0,5) mal dem Zoom dort
     val wirksam = if (kamera.ultraweit) (kamera.ultraweitFaktor ?: 1f) * kamera.zoom else kamera.zoom
-    val aktiv = stufen.minByOrNull { abs(ln(it) - ln(wirksam)) } ?: 1f
+    // 24/28/35 mm (K13) gehören zur 1×-Stufe, auch wenn 35 mm (1,46×) rechnerisch näher an 2× läge
+    val aktiv = if (wirksam in 0.99f..1.6f && 1f in stufen) 1f else stufen.minByOrNull { abs(ln(it) - ln(wirksam)) } ?: 1f
     var startZoom by remember { mutableFloatStateOf(1f) }
     val messer = rememberTextMeasurer()
     Row(
@@ -827,12 +832,23 @@ private fun Zoomstufen(kamera: Kamera, z: Zustand) {
     ) {
         for (s in stufen) {
             val gewaehlt = s == aktiv
-            val text = if (gewaehlt) formatZoom(wirksam) + "×" else formatZoom(s)
+            // K13 (iPhone 15 Pro und neuer): erneuter Tipp auf 1× schaltet 24 → 28 → 35 mm, die Stufe zeigt dann die Brennweite
+            val mm = if (s == 1f && gewaehlt) BRENNWEITEN.firstOrNull { abs(it.first - wirksam) < 0.02f }?.second else null
+            val text = when {
+                mm != null && mm != 24 -> "$mm"
+                gewaehlt -> formatZoom(wirksam) + "×"
+                else -> formatZoom(s)
+            }
             Box(
                 Modifier
                     .size(if (gewaehlt) 36.dp else 30.dp)
                     .background(Color(0x40000000), CircleShape)
-                    .clickable { kamera.waehleStufe(s) },
+                    .clickable {
+                        if (s == 1f && gewaehlt && !kamera.ultraweit) {
+                            val i = BRENNWEITEN.indexOfFirst { abs(it.first - wirksam) < 0.02f }
+                            kamera.setzeZoom(BRENNWEITEN[(i + 1).mod(BRENNWEITEN.size)].first)
+                        } else kamera.waehleStufe(s)
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 BasicText(text, Modifier.mitLage(), style = weiss.copy(color = if (gewaehlt) KameraGelb else Color.White, fontSize = if (gewaehlt) 12.sp else 11.sp))
@@ -1223,3 +1239,6 @@ private fun PanoFuehrung(kamera: Kamera) {
         )
     }
 }
+
+/** Hauptobjektiv als 24, 28 und 35 mm (K13, Michelle: digitaler Ausschnitt 1,0 / 1,17 / 1,46). */
+private val BRENNWEITEN = listOf(1f to 24, 1.17f to 28, 1.46f to 35)

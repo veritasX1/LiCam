@@ -20,7 +20,7 @@ import java.util.concurrent.Executor
  * jede Kombination ab). Hält die Helligkeit der letzten [tiefe] Bilder mit Zeitstempel; [naechstes] sucht das Bild,
  * das dem Foto am nächsten liegt.
  */
-class WeitStrom(private val context: Context, private val id: String, private val tiefe: Int = 6) {
+class WeitStrom(private val context: Context, private val id: String, private val tiefe: Int = 45) {
     class Bild(val y: ByteArray, val breite: Int, val hoehe: Int, val zeile: Int, val zeit: Long)
 
     private val faden = HandlerThread("LiCam-Weit").apply { start() }
@@ -39,11 +39,21 @@ class WeitStrom(private val context: Context, private val id: String, private va
         leser = r
         r.setOnImageAvailableListener({ rd ->
             rd.acquireLatestImage()?.use { im ->
+                // halbiert (640 × 480) und 1,5 s lang: das Foto-JPEG kommt erst ≈ 0,8 s nach der Aufnahme an, der
+                // passende Zeitstempel muss dann noch im Puffer sein (Michelle 0.8.31: Paar lag 0,79 s auseinander)
                 val p = im.planes[0]
                 val buf = p.buffer
-                val y = ByteArray(buf.remaining()).also { buf.get(it) }
+                val b = im.width / 2
+                val h = im.height / 2
+                val y = ByteArray(b * h)
+                val zeile = ByteArray(p.rowStride)
+                for (r in 0 until h) {
+                    buf.position(r * 2 * p.rowStride)
+                    buf.get(zeile, 0, minOf(p.rowStride, buf.remaining()))
+                    for (c in 0 until b) y[r * b + c] = zeile[c * 2]
+                }
                 synchronized(bilder) {
-                    bilder.addLast(Bild(y, im.width, im.height, p.rowStride, im.timestamp))
+                    bilder.addLast(Bild(y, b, h, b, im.timestamp))
                     while (bilder.size > tiefe) bilder.removeFirst()
                 }
                 anzahl++

@@ -119,7 +119,31 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        // Sucher als eigene View UNTER der (durchsichtigen) Compose-Oberfläche (e0ea79a3, Michelle 0.8.31: in der
+        // AndroidView wurde seine Halterung weiter 16-mal/s ungültig und zog alles mit). Compose meldet nur den Rahmen.
+        findViewById<android.view.ViewGroup>(android.R.id.content).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            addView(sucherHalter, 0, android.widget.FrameLayout.LayoutParams(0, 0))
+        }
+        sucherHalter.visibility = android.view.View.GONE
         if (erlaubt) kameraStarten() else rechte.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+    }
+
+    private val sucherHalter by lazy { io.github.veritasx1.licam.ui.Sucherrahmen(this) }
+    private var sucherRahmen: android.graphics.Rect? = null
+
+    /** Lage des Sucherrahmens im Fenster (von Compose); null = kein Sucher (Einstellungen, Ansicht). Nur bei Änderung. */
+    private fun sucherSetzen(r: android.graphics.Rect?) {
+        if (r == sucherRahmen) return
+        sucherRahmen = r?.let { android.graphics.Rect(it) }
+        if (r == null || r.width() <= 0 || r.height() <= 0) {
+            sucherHalter.visibility = android.view.View.GONE
+            return
+        }
+        sucherHalter.layoutParams = (sucherHalter.layoutParams as android.widget.FrameLayout.LayoutParams).apply {
+            width = r.width(); height = r.height(); leftMargin = r.left; topMargin = r.top
+        }
+        sucherHalter.visibility = android.view.View.VISIBLE
     }
 
     private fun kameraStarten() {
@@ -130,7 +154,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         io.github.veritasx1.licam.camera.Messschalter.lesen(intent)
-        kamera = Kamera(this, this, einstellungen).also { it.starten() }
+        kamera = Kamera(this, this, einstellungen).also { k ->
+            (k.vorschau.parent as? android.view.ViewGroup)?.removeView(k.vorschau)
+            sucherHalter.addView(k.vorschau, android.widget.FrameLayout.LayoutParams(-1, -1))
+            k.sucherLage = ::sucherSetzen
+            k.starten()
+        }
     }
 
     override fun onResume() {

@@ -70,21 +70,33 @@ object Portraet {
         val reichweite = (w * 0.08f).roundToInt().coerceAtLeast(6)
         val quer = g.quer
         val block = 3   // Fenster 7 × 7
+        // auf 4 Fäden verteilt (Michelle 0.8.31: 10 s), jeder mit eigenem Bestwert; danach zusammengeführt
+        val verschiebungen = (-reichweite..reichweite).flatMap { d -> (-quer..quer).map { q -> d to q } }
+        val teile = verschiebungen.chunked((verschiebungen.size + 3) / 4).map { teil ->
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                val best = FloatArray(w * h) { Float.MAX_VALUE }
+                val vers = FloatArray(w * h)
+                val kosten = FloatArray(w * h)
+                val zeile = FloatArray(w * h)
+                for ((d, q) in teil) {
+                    val dx = (d * g.richtungX - q * g.richtungY).roundToInt()
+                    val dy = (d * g.richtungY + q * g.richtungX).roundToInt()
+                    for (y in 0 until h) {
+                        val yy = (y + dy).coerceIn(0, h - 1)
+                        for (x in 0 until w) {
+                            val xx = (x + dx).coerceIn(0, w - 1)
+                            kosten[y * w + x] = abs(a[y * w + x] - b[yy * w + xx])
+                        }
+                    }
+                    kasten(kosten, zeile, w, h, block)
+                    for (i in 0 until w * h) if (kosten[i] < best[i]) { best[i] = kosten[i]; vers[i] = d.toFloat() }
+                }
+                best to vers
+            }
+        }.map { it.get() }
         val best = FloatArray(w * h) { Float.MAX_VALUE }
         val versatz = FloatArray(w * h)
-        val kosten = FloatArray(w * h)
-        val zeile = FloatArray(w * h)
-        for (d in -reichweite..reichweite) for (q in -quer..quer) {
-            val dx = (d * g.richtungX - q * g.richtungY).roundToInt()
-            val dy = (d * g.richtungY + q * g.richtungX).roundToInt()
-            for (y in 0 until h) for (x in 0 until w) {
-                val xx = (x + dx).coerceIn(0, w - 1)
-                val yy = (y + dy).coerceIn(0, h - 1)
-                kosten[y * w + x] = abs(a[y * w + x] - b[yy * w + xx])
-            }
-            kasten(kosten, zeile, w, h, block)
-            for (i in 0 until w * h) if (kosten[i] < best[i]) { best[i] = kosten[i]; versatz[i] = d.toFloat() }
-        }
+        for ((bt, vt) in teile) for (i in 0 until w * h) if (bt[i] < best[i]) { best[i] = bt[i]; versatz[i] = vt[i] }
 
         // Hintergrund = häufigster Versatz am Bildrand und in den Ecken; Nähe = Abstand davon, Vorzeichen so, dass die
         // Mitte (meist das Motiv) nah ist

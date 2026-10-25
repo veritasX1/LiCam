@@ -63,6 +63,9 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         implementationMode = if (Messschalter.glaseffekt) PreviewView.ImplementationMode.PERFORMANCE else PreviewView.ImplementationMode.COMPATIBLE
     }
 
+    /** Meldet der Activity, wo der Sucher liegt (Fenster-Pixel); die PreviewView ist eine eigene View unter Compose. */
+    var sucherLage: ((android.graphics.Rect?) -> Unit)? = null
+
     /** Liquid Glass im Kamerastrom (e0ea79a3): Brechung und Unschärfe zeichnet die GPU mit jedem Sucherbild. */
     val glasProzessor = GlasProzessor()
     private val glasEffekt = GlasEffekt(glasProzessor)
@@ -1085,7 +1088,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             val ty = pw[1] - ph[1]
             val (rx, ry) = if (haupt.lage == 90 || haupt.lage == 270) ty to tx else tx to ty
             val l = kotlin.math.sqrt(rx * rx + ry * ry)
-            if (l > 1e-5f) Portraet.Geometrie(anteil, rx / l, ry / l) else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
+            // quer ±4: die Richtung aus LENS_POSE_TRANSLATION ist nur so gut wie die Werkskalibrierung
+            if (l > 1e-5f) Portraet.Geometrie(anteil, rx / l, ry / l, quer = 4) else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
         } else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
         return PortraetKamera(CameraSelector.DEFAULT_BACK_CAMERA, haupt.id, weit.id, geometrie)
     }

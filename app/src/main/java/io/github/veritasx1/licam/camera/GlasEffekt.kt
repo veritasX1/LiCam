@@ -518,13 +518,9 @@ class GlasProzessor : SurfaceProcessor {
                         // ist der gröbere Weichzeichner nicht zu sehen
                         vec2 bx = roh(vec2(uWerte.z * 7.0, 0.0));
                         vec2 by = roh(vec2(0.0, uWerte.z * 7.0));
-                        vec4 s = vec4(0.0);
-                        for (int u = -1; u <= 1; u++) {
-                            for (int w = -1; w <= 1; w++) {
-                                s += hol(vRoh + bx * float(u) + by * float(w));
-                            }
-                        }
-                        s /= 9.0;
+                        // 5 Abtastungen (Mitte + Diagonalen, bilinear); Michelle 0.8.41: Menü weiter knapp GPU-gebunden
+                        vec4 s = hol(vRoh) + hol(vRoh + bx + by) + hol(vRoh + bx - by) + hol(vRoh - bx + by) + hol(vRoh - bx - by);
+                        s /= 5.0;
                         // × 0,97: die Tönung der Oberfläche (22 % Schwarz) dunkelt danach noch auf × 0,56 (191 → 108)
                         gl_FragColor = vec4((0.5 + (s.rgb - 0.5) * 0.25) * 0.97, 1.0);
                         return;

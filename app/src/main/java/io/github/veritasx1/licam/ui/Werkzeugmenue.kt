@@ -107,7 +107,7 @@ fun Werkzeugmenue(
                     val p = messbar.measure(grenzen)
                     layout(p.width, p.height) { p.place(0, if (zu) 100_000 else 0) }
                 }
-                .graphicsLayer { alpha = sichtbar.value }
+                .graphicsLayer { alpha = sichtbar.value; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }
                 .background(Color(0x33000000))
                 .pointerInput(gewaehlt) {
                     // Bei offenen Stilen wechselt Wischen über den Sucher den Stil (iOS, Recherche 1.6)
@@ -130,7 +130,13 @@ fun Werkzeugmenue(
                     val p = messbar.measure(grenzen)
                     layout(p.width, p.height) { p.place(0, if (zu) 100_000 else 0) }
                 }
-                .graphicsLayer { alpha = sichtbar.value; translationY = (1f - sichtbar.value) * size.height / 3f },
+                // ModulateAlpha: Transparenz direkt beim Zeichnen statt Zwischenpuffer für das ganze Blatt samt Glasknöpfen
+                // in jedem Animationsbild (Michelle 0.8.41: Menübilder knapp über 16,7 ms, GPU-gebunden)
+                .graphicsLayer {
+                    alpha = sichtbar.value
+                    translationY = (1f - sichtbar.value) * size.height / 3f
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                },
         ) {
             Column(
                 Modifier

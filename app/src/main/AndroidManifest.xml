@@ -20,6 +20,8 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/LiCam">
+        <!-- Messbar auch als Release (gfxinfo, Perfetto), ohne debuggable: Abnahme der Bildzeiten mit R8 -->
+        <profileable android:shell="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

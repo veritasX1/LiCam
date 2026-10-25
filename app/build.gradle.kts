@@ -13,14 +13,15 @@ android {
         // LiUI/LiMaterial (Glas, Fensterunschärfe) brauchen Android 12
         minSdk = 31
         targetSdk = 35
-        versionCode = 61
-        versionName = "0.8.41"
+        versionCode = 62
+        versionName = "0.8.42"
     }
 
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            // R8 für die Abnahme der Bildzeiten (Debug-Compose ist deutlich langsamer)
+            isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

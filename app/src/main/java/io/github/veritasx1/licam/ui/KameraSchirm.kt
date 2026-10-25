@@ -447,6 +447,10 @@ private fun KameraInhalt(
                                 if (kamera.nachtAuto) Symbol.MOND else Symbol.MOND_AUS, stringResource(R.string.tool_night),
                                 farbe = if (kamera.nachtAktiv) KameraGelb else Color.White, onLang = bearbeitenOeffnen,
                             ) { kamera.nachtAuto = !kamera.nachtAuto }
+                            Werkzeug.DOPPELT -> if (kamera.modus == Modus.VIDEO && kamera.kannDoppelt) Knopf(
+                                Symbol.DOPPELT, stringResource(R.string.tool_dual),
+                                farbe = if (kamera.doppelt) KameraGelb else Color.White, onLang = bearbeitenOeffnen,
+                            ) { kamera.doppelt = !kamera.doppelt }
                             Werkzeug.HDR -> if (kamera.modus == Modus.FOTO) Knopf(
                                 Symbol.HDR, stringResource(R.string.tool_hdr),
                                 farbe = if (kamera.hdr) KameraGelb else Color.White, onLang = bearbeitenOeffnen,

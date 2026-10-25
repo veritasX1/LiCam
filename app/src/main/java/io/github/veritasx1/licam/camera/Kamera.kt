@@ -66,6 +66,19 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Liquid Glass im Kamerastrom (e0ea79a3): Brechung und Unschärfe zeichnet die GPU mit jedem Sucherbild. */
     val glasProzessor = GlasProzessor()
     private val glasEffekt = GlasEffekt(glasProzessor)
+    /** Doppelaufnahme (K16): derselbe GL-Schritt auch für die Videoausgabe, damit das Bild im Bild mit aufgenommen wird. */
+    private val doppelEffekt = GlasEffekt(glasProzessor, androidx.camera.core.CameraEffect.PREVIEW or androidx.camera.core.CameraEffect.VIDEO_CAPTURE)
+    /** Frontkamera neben der Rückkamera (Michelles Probe: 0 + 1 laufen gleichzeitig). */
+    var kannDoppelt by mutableStateOf(false)
+        private set
+    var doppelt: Boolean
+        get() = doppeltZustand
+        set(v) { if (v != doppeltZustand && !nimmtAuf) { doppeltZustand = v; binden() } }
+    private var doppeltZustand by mutableStateOf(false)
+    private val doppeltAktiv get() = doppeltZustand && modus == Modus.VIDEO && !front && frontId != null
+    private var frontId: String? = null
+    private var frontLage = 270
+    private var frontStrom: FrontStrom? = null
 
     var modus by mutableStateOf(einstellungen.let { if (it.modusBehalten) it.letzterModus else Modus.FOTO })
         private set
@@ -871,6 +884,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             else if (modus == Modus.VIDEO && !mitVideo && videoFps == 60) setTargetFrameRate(android.util.Range(60, 60))
         }.build()
         hdrPuffer.leeren()
+        doppeltSteuern(p)
         // Porträt: Weitwinkel als eigenes Gerät neben CameraX (WeitStrom), sonst aus
         if (pk != null && !portraetOhneWeit) {
             if (weitStrom == null) weitStrom = WeitStrom(context, pk.weitId).also { it.starten() }
@@ -1163,6 +1177,39 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     }
 
     /**
+     * Doppelaufnahme (K16): im Videomodus die Frontkamera als eigenes Camera2-Gerät starten und als Bild im Bild oben
+     * links in Sucher und Video zeichnen lassen; sonst anhalten.
+     */
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun doppeltSteuern(p: ProcessCameraProvider) {
+        if (frontId == null) runCatching {
+            val id = androidx.camera.camera2.interop.Camera2CameraInfo.from(p.getCameraInfo(CameraSelector.DEFAULT_FRONT_CAMERA)).cameraId
+            frontLage = context.getSystemService(android.hardware.camera2.CameraManager::class.java).getCameraCharacteristics(id)
+                .get(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 270
+            frontId = id
+        }
+        kannDoppelt = frontId != null
+        if (doppeltAktiv) {
+            if (frontStrom == null) {
+                val id = frontId ?: return
+                glasProzessor.frontStarten(1280, 960, frontLage) { flaeche -> haupt.execute { if (doppeltAktiv && frontStrom == null) frontStrom = FrontStrom(context, id, flaeche).starten() } }
+            }
+            // Bild im Bild wie am iPhone oben links, ≈ 28 % der Breite, 3 : 4, runde Ecken
+            vorschau.post {
+                val d = context.resources.displayMetrics.density
+                val b = vorschau.width.toFloat()
+                if (b <= 0f) return@post
+                val w = b * 0.28f
+                glasProzessor.bildImBild = floatArrayOf(16 * d, 16 * d, 16 * d + w, 16 * d + w * 4f / 3f, 18 * d)
+            }
+        } else {
+            glasProzessor.bildImBild = null
+            frontStrom?.stoppen(); frontStrom = null
+            glasProzessor.frontStoppen()
+        }
+    }
+
+    /**
      * HDR+ (f0faeb77): nimmt den Bildpuffer beim Tipp an sich – der Auslöser ist sofort frei –, verrechnet im
      * Hintergrund (HdrPlus) und sichert. Ist der Puffer gerade leer (eben gebunden, eben ausgelöst), wird kurz gewartet.
      */
@@ -1282,7 +1329,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             // Was im Sucherrahmen zu sehen ist, ist auch auf dem Bild (1:1 schneidet aus 4:3)
             if (ausschnitt) vorschau.viewPort?.let { setViewPort(it) }
             addUseCase(preview)
-            if (Messschalter.glaseffekt) addEffect(glasEffekt)
+            if (doppeltAktiv) addEffect(doppelEffekt) else if (Messschalter.glaseffekt) addEffect(glasEffekt)
             capture?.let { addUseCase(it) }
             video?.let { addUseCase(it) }
             analyse?.let { addUseCase(it) }

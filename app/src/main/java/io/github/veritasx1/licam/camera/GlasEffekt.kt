@@ -30,8 +30,8 @@ import java.util.concurrent.Executor
  * Lichtkante und Rand und bleibt ruhig; 0.8.14 (RenderEffect auf der Vorschau) kostete je Kamerabild eine eigene
  * Ebene, 0.8.15 (Ausschnitt je Fläche) senkte die Anzeige auf 60 Hz.
  */
-class GlasEffekt(prozessor: GlasProzessor) :
-    CameraEffect(PREVIEW, prozessor.ausfuehrer, prozessor, { Log.w("LiCam", "Glas-Effekt", it) })
+class GlasEffekt(prozessor: GlasProzessor, ziele: Int = PREVIEW) :
+    CameraEffect(ziele, prozessor.ausfuehrer, prozessor, { Log.w("LiCam", "Glas-Effekt", it) })
 
 class GlasProzessor : SurfaceProcessor {
     private val faden = HandlerThread("LiCam-Glas").apply { start() }
@@ -59,6 +59,69 @@ class GlasProzessor : SurfaceProcessor {
 
     /** Stil (K11) als Farbmatrix für den ganzen Sucher; vorher RenderEffect auf der TextureView. */
     @Volatile private var stil: FloatArray? = null
+
+    // ---------- Doppelaufnahme (K16): Frontkamera als Bild im Bild, in Sucher und Video ----------
+    /** Bild im Bild in Pixeln der Vorschau: links, oben, rechts, unten, Eckenradius; null = aus. */
+    @Volatile var bildImBild: FloatArray? = null
+    private var frontTex = 0
+    private var frontSt: SurfaceTexture? = null
+    private val frontStM = FloatArray(16)
+    private var frontLage = 270
+    private var frontNeu = false
+    private var pip = 0
+
+    /** Legt die Eingangsfläche für die Frontkamera an (auf dem GL-Faden) und gibt sie an [fertig]. */
+    fun frontStarten(breite: Int, hoehe: Int, lage: Int, fertig: (Surface) -> Unit) = handler.post {
+        if (!bereit()) return@post
+        EGL14.eglMakeCurrent(display, leer, leer, kontext)
+        if (frontTex == 0) {
+            val t = IntArray(1)
+            GLES20.glGenTextures(1, t, 0)
+            frontTex = t[0]
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, frontTex)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        }
+        if (pip == 0) pip = programm(ECKEN, BILD_IM_BILD)
+        frontLage = lage
+        frontSt?.release()
+        val st = SurfaceTexture(frontTex).apply {
+            setDefaultBufferSize(breite, hoehe)
+            setOnFrameAvailableListener({ frontNeu = true }, handler)
+        }
+        frontSt = st
+        fertig(Surface(st))
+    }
+
+    fun frontStoppen() = handler.post {
+        frontSt?.setOnFrameAvailableListener(null)
+        frontSt?.release()
+        frontSt = null
+    }
+
+    /** Bild-im-Bild-Koordinate (0…1, aufrecht, gespiegelt wie ein Selfie) → Texturkoordinate der Frontkamera. */
+    private fun frontMatrix(): FloatArray {
+        // aufrecht (u, v nach unten) → Rohbild (Sensorlage) → GL (t nach oben) → SurfaceTexture-Matrix
+        fun roh(u0: Float, v0: Float): Pair<Float, Float> {
+            val u = 1f - u0   // spiegeln
+            return when (frontLage) {
+                90 -> v0 to 1f - u
+                180 -> 1f - u to 1f - v0
+                270 -> 1f - v0 to u
+                else -> u to v0
+            }
+        }
+        val (x0, y0) = roh(0f, 0f)
+        val (x1, y1) = roh(1f, 0f)
+        val (x2, y2) = roh(0f, 1f)
+        // Spalten: d/du, d/dv, 0, Ursprung – im GL-Raum (t = 1 − y)
+        val a = floatArrayOf(x1 - x0, -(y1 - y0), 0f, 0f, x2 - x0, -(y2 - y0), 0f, 0f, 0f, 0f, 1f, 0f, x0, 1f - y0, 0f, 1f)
+        val m = FloatArray(16)
+        android.opengl.Matrix.multiplyMM(m, 0, frontStM, 0, a, 0)
+        return m
+    }
 
     /** Aufhellung des Sucherbilds (HDR+: der Strom ist unterbelichtet, der Sucher soll normal aussehen). */
     @Volatile var verstaerkung = 1f
@@ -131,6 +194,12 @@ class GlasProzessor : SurfaceProcessor {
         }
         st.updateTexImage()
         st.getTransformMatrix(stMatrix)
+        val fs = frontSt
+        if (fs != null && frontNeu && EGL14.eglMakeCurrent(display, leer, leer, kontext)) {
+            frontNeu = false
+            runCatching { fs.updateTexImage(); fs.getTransformMatrix(frontStM) }
+        }
+        val bib = bildImBild.takeIf { fs != null && pip != 0 }
         val f = flaechen
         val w = werte
         val s2a = sensorZuAnsicht
@@ -141,11 +210,14 @@ class GlasProzessor : SurfaceProcessor {
             ausgabe.updateTransformMatrix(texMatrix, stMatrix)
             // Puffer → Vorschau: Glasflächen kennt die Oberfläche nur in Pixeln der Vorschau
             val s2p = runCatching { ausgabe.sensorToBufferTransform }.getOrNull()
-            val n = if (f.isNotEmpty() && glas != 0 && s2a != null && s2p != null && s2p.invert(umkehr)) {
+            val abgebildet = s2a != null && s2p != null && s2p.invert(umkehr)
+            if (abgebildet) {
                 pufferZuAnsicht.set(umkehr)
                 pufferZuAnsicht.postConcat(s2a)
-                flaechenSetzen(f)
-            } else 0
+            }
+            // Glas nur im Sucher, nie im Video (Doppelaufnahme zeichnet auch in die Videoausgabe)
+            val sucher = (ausgabe.targets and CameraEffect.PREVIEW) != 0
+            val n = if (sucher && f.isNotEmpty() && glas != 0 && abgebildet) flaechenSetzen(f) else 0
             if (n == 0) {
                 GLES20.glUseProgram(durch)
                 viereck(durch)
@@ -171,6 +243,27 @@ class GlasProzessor : SurfaceProcessor {
                 GLES20.glUniform4f(GLES20.glGetUniformLocation(glas, "uWerte"), w[0], w[1], w[2], w[3])
             }
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            if (bib != null && abgebildet) {
+                GLES20.glUseProgram(pip)
+                viereck(pip)
+                pufferZuAnsicht.getValues(m9)
+                GLES20.glUniformMatrix3fv(
+                    GLES20.glGetUniformLocation(pip, "uP2A"), 1, false,
+                    floatArrayOf(m9[0], m9[3], m9[6], m9[1], m9[4], m9[7], m9[2], m9[5], m9[8]), 0,
+                )
+                GLES20.glUniform2f(GLES20.glGetUniformLocation(pip, "uGroesse"), groesse.width.toFloat(), groesse.height.toFloat())
+                GLES20.glUniform4f(GLES20.glGetUniformLocation(pip, "uPip"), bib[0], bib[1], bib[2], bib[3])
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(pip, "uRadius"), bib[4])
+                GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(pip, "uFrontM"), 1, false, frontMatrix(), 0)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, frontTex)
+                GLES20.glUniform1i(GLES20.glGetUniformLocation(pip, "uFront"), 1)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GLES20.glDisable(GLES20.GL_BLEND)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            }
             EGLExt.eglPresentationTimeANDROID(display, egl, st.timestamp)
             EGL14.eglSwapBuffers(display, egl)
         }
@@ -322,6 +415,33 @@ class GlasProzessor : SurfaceProcessor {
                 gl_Position = vec4(aOrt, 0.0, 1.0);
                 vTex = (uTex * vec4(aUv, 0.0, 1.0)).xy;
                 vRoh = aUv;
+            }
+        """
+
+        /** Frontkamera im abgerundeten Rechteck mit heller Kante (Doppelaufnahme, K16). */
+        private const val BILD_IM_BILD = """
+            #extension GL_OES_EGL_image_external : require
+            precision highp float;
+            uniform samplerExternalOES uFront;
+            uniform mat3 uP2A;
+            uniform vec2 uGroesse;
+            uniform vec4 uPip;
+            uniform float uRadius;
+            uniform mat4 uFrontM;
+            varying vec2 vRoh;
+            float kasten(vec2 p, vec2 h, float r) {
+                vec2 q = abs(p) - h + r;
+                return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+            }
+            void main() {
+                vec2 a = (uP2A * vec3(vRoh.x * uGroesse.x, (1.0 - vRoh.y) * uGroesse.y, 1.0)).xy;
+                vec2 h = (uPip.zw - uPip.xy) * 0.5;
+                float d = kasten(a - (uPip.xy + h), h, uRadius);
+                if (d > 1.0) discard;
+                vec2 l = (a - uPip.xy) / (uPip.zw - uPip.xy);
+                vec3 c = texture2D(uFront, (uFrontM * vec4(l, 0.0, 1.0)).xy).rgb;
+                c = mix(c, vec3(1.0), smoothstep(-2.5, -0.5, d) * 0.55);
+                gl_FragColor = vec4(c, 1.0 - smoothstep(0.0, 1.0, d));
             }
         """
 

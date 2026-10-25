@@ -64,7 +64,10 @@ object HdrPlus {
         // Rauschen grob aus der Referenz (Median der Absolutdifferenz benachbarter Punkte)
         val rauschen = rauschen(rahmen[ref].klein, kb, kh)
         val reihenfolge = listOf(ref) + rahmen.indices.filter { it != ref }
-        val bild = gpu(reihenfolge.map { rahmen[it] }, reihenfolge.map { versatz[it] }, gewichte, kb, kh, faktor, rauschen) ?: return null
+        // Kachelvergleich gegen Geister (Michelle 0.8.29, Olafs Hand: blasse Umrisse, Doppelkanten)
+        val kleinVersatz = rahmen.indices.map { i -> (versatz[i].first / faktor).roundToInt() to (versatz[i].second / faktor).roundToInt() }
+        val (tb, th, kacheln) = kacheln(rahmen[ref].klein, reihenfolge.drop(1).map { rahmen[it].klein to kleinVersatz[it] }, kb, kh, rauschen)
+        val bild = gpu(reihenfolge.map { rahmen[it] }, reihenfolge.map { versatz[it] }, gewichte, kb, kh, faktor, rauschen, kacheln, tb, th) ?: return null
         val t3 = android.os.SystemClock.elapsedRealtime()
         Log.i("LiCam-Tempo", "HDR+: ${rahmen.size} Bilder ${b}×$h, kopieren ${t1 - t0} ms, ausrichten ${t2 - t1} ms, GPU ${t3 - t2} ms, Referenz $ref, Versatz $versatz, Rauschen ${"%.3f".format(rauschen)}")
         val fertig = zuschnitt?.takeIf { it.width() in 1 until b || it.height() in 1 until h }?.let { z ->
@@ -123,6 +126,55 @@ object HdrPlus {
             klein[j * kb + i] = (y.get(sy * b + sx).toInt() and 0xFF) / 255f
         }
         return Rahmen(b, h, y, uv, klein)
+    }
+
+    /** Kantenlänge einer Kachel im kleinen Bild (256 breit → ≈ 50 Punkte im vollen Bild). */
+    private const val KACHEL = 4
+
+    /**
+     * Kachelweise: Wie gut passt jedes andere Bild zur Referenz? Mittlere Absolutabweichung der Helligkeit je Kachel
+     * gegen das, was Rauschen allein ergäbe (√2·σ·0,8). Ab 1,3-fach weich auf 0, ab 2-fach ganz die Referenz; danach
+     * auf die Nachbarkacheln ausgedehnt (lieber zu oft die Referenz) und weichgezeichnet. RGB = Bild 1…3.
+     */
+    private fun kacheln(ref: FloatArray, andere: List<Pair<FloatArray, Pair<Int, Int>>>, w: Int, h: Int, rauschen: Float): Triple<Int, Int, ByteBuffer> {
+        val tb = (w + KACHEL - 1) / KACHEL
+        val th = (h + KACHEL - 1) / KACHEL
+        val erwartet = 1.13f * rauschen
+        val gewichte = andere.map { (bild, v) ->
+            val (dx, dy) = v
+            val roh = FloatArray(tb * th) { k ->
+                val kx = k % tb; val ky = k / tb
+                var s = 0f; var n = 0
+                for (y in ky * KACHEL until min(h, ky * KACHEL + KACHEL)) for (x in kx * KACHEL until min(w, kx * KACHEL + KACHEL)) {
+                    val xx = (x + dx).coerceIn(0, w - 1); val yy = (y + dy).coerceIn(0, h - 1)
+                    s += abs(ref[y * w + x] - bild[yy * w + xx]); n++
+                }
+                val mad = if (n > 0) s / n else 0f
+                val t = ((mad - 1.3f * erwartet) / (0.7f * erwartet)).coerceIn(0f, 1f)
+                1f - t * t * (3 - 2 * t)
+            }
+            // Nachbarn: das kleinste Gewicht im 3 × 3-Umfeld, dann 3 × 3 gemittelt
+            val eng = FloatArray(tb * th) { k ->
+                val kx = k % tb; val ky = k / tb
+                var m = 1f
+                for (j in -1..1) for (i in -1..1) m = min(m, roh[(ky + j).coerceIn(0, th - 1) * tb + (kx + i).coerceIn(0, tb - 1)])
+                m
+            }
+            FloatArray(tb * th) { k ->
+                val kx = k % tb; val ky = k / tb
+                var s = 0f
+                for (j in -1..1) for (i in -1..1) s += eng[(ky + j).coerceIn(0, th - 1) * tb + (kx + i).coerceIn(0, tb - 1)]
+                s / 9f
+            }
+        }
+        val buf = ByteBuffer.allocateDirect(tb * th * 4).order(ByteOrder.nativeOrder())
+        for (k in 0 until tb * th) {
+            for (c in 0 until 3) buf.put(((gewichte.getOrNull(c)?.get(k) ?: 0f) * 255f).toInt().coerceIn(0, 255).toByte())
+            buf.put(-1)
+        }
+        buf.position(0)
+        android.util.Log.i("LiCam-Tempo", "HDR+: Kacheln ${tb}×$th, auf Referenz zurück: " + gewichte.joinToString { g -> "${(g.count { it < 0.5f } * 100 / g.size)} %" })
+        return Triple(tb, th, buf)
     }
 
     private fun schaerfe(f: FloatArray, w: Int, h: Int): Float {
@@ -219,7 +271,8 @@ object HdrPlus {
         return a
     }
 
-    private fun gpu(rahmen: List<Rahmen>, versatz: List<Pair<Int, Int>>, gewichte: ByteBuffer, kb: Int, kh: Int, faktor: Float, rauschen: Float): Bitmap? {
+    private fun gpu(rahmen: List<Rahmen>, versatz: List<Pair<Int, Int>>, gewichte: ByteBuffer, kb: Int, kh: Int, faktor: Float, rauschen: Float,
+                    kacheln: ByteBuffer, tb: Int, th: Int): Bitmap? {
         val n = min(rahmen.size, 4)
         val b = rahmen[0].b
         val h = rahmen[0].h
@@ -244,7 +297,7 @@ object HdrPlus {
             val p = programm() ?: return null
             GLES20.glUseProgram(p)
             GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
-            val tex = IntArray(10).also { GLES20.glGenTextures(10, it, 0) }
+            val tex = IntArray(11).also { GLES20.glGenTextures(11, it, 0) }
             for (i in 0 until 4) {
                 val r = rahmen[min(i, n - 1)]
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + i * 2)
@@ -263,6 +316,14 @@ object HdrPlus {
             filter(GLES20.GL_LINEAR)
             GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, kb, kh, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, gewichte)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uGewichte"), 8)
+
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE10)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[10])
+            filter(GLES20.GL_LINEAR)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, tb, th, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, kacheln)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uKacheln"), 10)
+            // Kachelraster liegt über dem kleinen Bild: Bildpunkt x → x / (faktor · KACHEL) Kacheln
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uKachelRaster"), faktor * KACHEL * tb, faktor * KACHEL * th)
 
             GLES20.glActiveTexture(GLES20.GL_TEXTURE9)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[9])
@@ -342,6 +403,8 @@ object HdrPlus {
         uniform sampler2D uY2; uniform sampler2D uUV2;
         uniform sampler2D uY3; uniform sampler2D uUV3;
         uniform sampler2D uGewichte;
+        uniform sampler2D uKacheln;
+        uniform vec2 uKachelRaster;
         uniform vec2 uVersatz[4];
         uniform vec2 uGroesse;
         uniform vec2 uKlein;
@@ -354,9 +417,10 @@ object HdrPlus {
             return 0.25 * (texture2D(s, st(px)).r + texture2D(s, st(px + vec2(1.0, 0.0))).r
                 + texture2D(s, st(px + vec2(0.0, 1.0))).r + texture2D(s, st(px + vec2(1.0, 1.0))).r);
         }
-        void dazu(sampler2D sy, sampler2D suv, vec2 px, float yRef, inout vec3 summe, inout float gewicht) {
+        void dazu(sampler2D sy, sampler2D suv, vec2 px, float yRef, float kachel, inout vec3 summe, inout float gewicht) {
             float d = abs(y2(sy, px) - yRef);
-            float w = 1.0 - smoothstep(2.0 * uRauschen, 6.0 * uRauschen, d);
+            // Kachel entscheidet (Bewegung → Referenz), der Punktvergleich fängt Reste ab
+            float w = kachel * (1.0 - smoothstep(1.5 * uRauschen, 4.0 * uRauschen, d));
             vec2 uv = texture2D(suv, st(px)).ra;
             summe += vec3(texture2D(sy, st(px)).r, uv) * w;
             gewicht += w;
@@ -368,9 +432,10 @@ object HdrPlus {
             vec3 summe = vec3(texture2D(uY0, st(px)).r, texture2D(uUV0, st(px)).ra);
             float gewicht = 1.0;
             vec2 basis = floor(gl_FragCoord.xy);
-            if (uAnzahl > 1) dazu(uY1, uUV1, basis + uVersatz[1], yRef, summe, gewicht);
-            if (uAnzahl > 2) dazu(uY2, uUV2, basis + uVersatz[2], yRef, summe, gewicht);
-            if (uAnzahl > 3) dazu(uY3, uUV3, basis + uVersatz[3], yRef, summe, gewicht);
+            vec3 k = texture2D(uKacheln, (basis + uVersatz[0] + 0.5) / uKachelRaster).rgb;
+            if (uAnzahl > 1) dazu(uY1, uUV1, basis + uVersatz[1], yRef, k.r, summe, gewicht);
+            if (uAnzahl > 2) dazu(uY2, uUV2, basis + uVersatz[2], yRef, k.g, summe, gewicht);
+            if (uAnzahl > 3) dazu(uY3, uUV3, basis + uVersatz[3], yRef, k.b, summe, gewicht);
             vec3 yuv = summe / gewicht;
             float y = yuv.x;
             float u = yuv.y - 0.5;

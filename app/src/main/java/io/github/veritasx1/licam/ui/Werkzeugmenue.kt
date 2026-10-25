@@ -177,6 +177,7 @@ fun Werkzeugmenue(
                         Werkzeug.NACHT -> Auswahl(listOf(stringResource(R.string.flash_auto), stringResource(R.string.flash_off)), if (kamera.nachtAuto) 0 else 1) {
                             kamera.nachtAuto = it == 0; gewaehlt = null
                         }
+                        Werkzeug.DOPPELT -> Unit
                         Werkzeug.HDR -> Auswahl(listOf(stringResource(R.string.flash_on), stringResource(R.string.flash_off)), if (kamera.hdr) 0 else 1) {
                             kamera.hdr = it == 0; gewaehlt = null
                         }
@@ -199,6 +200,7 @@ private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, zuEin
         if (kamera.modus == Modus.FOTO) { add(Werkzeug.TIMER) }
         if (kamera.belichtungMax > kamera.belichtungMin) add(Werkzeug.BELICHTUNG)
         if (kamera.modus == Modus.FOTO) { add(Werkzeug.STILE); add(Werkzeug.FORMAT); add(Werkzeug.NACHT); add(Werkzeug.HDR) }
+        if (kamera.modus == Modus.VIDEO && kamera.kannDoppelt) add(Werkzeug.DOPPELT)
     }
     data class Knopf(val symbol: Symbol, val name: String, val farbe: Color, val tippen: () -> Unit, val werkzeug: Werkzeug?)
     val knoepfe = werkzeuge.map { w ->
@@ -217,6 +219,8 @@ private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, zuEin
                 { if (inLeiste != null) waehlen(w) else kamera.nachtAuto = !kamera.nachtAuto }, w)
             Werkzeug.HDR -> Knopf(Symbol.HDR, stringResource(R.string.tool_hdr), if (kamera.hdr) KameraGelb else Color.White,
                 { if (inLeiste != null) waehlen(w) else kamera.hdr = !kamera.hdr }, w)
+            Werkzeug.DOPPELT -> Knopf(Symbol.DOPPELT, stringResource(R.string.tool_dual), if (kamera.doppelt) KameraGelb else Color.White,
+                { if (inLeiste != null) waehlen(w) else kamera.doppelt = !kamera.doppelt }, w)
         }
     } + listOfNotNull(zuEinstellungen?.let { Knopf(Symbol.ZAHNRAD, stringResource(R.string.settings), Color.White, it, null) })
     Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 6.dp)) {

@@ -22,7 +22,7 @@ import kotlin.math.sin
 
 /** Eigene Linienzeichnungen im Stil der SF Symbols (nichts von Apple übernommen), auf ein 24er-Raster gezeichnet. */
 enum class Symbol { MOND, MOND_AUS, HDR, STILE, BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN,
-    HERZ, HERZ_VOLL, INFO, MEDIATHEK, BEARBEITEN }
+    HERZ, HERZ_VOLL, INFO, MEDIATHEK, BEARBEITEN, DOPPELT }
 
 /** Strichgewicht je Symbol: Bedienelemente der Kamera Medium, Leisten der Fotoansicht Regular (Michelle, iOS 27). */
 private fun gewicht(symbol: Symbol): li.material.LiSymbolStrich.Gewicht = when (symbol) {
@@ -72,6 +72,11 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
             }
             drawPath(sichel, farbe, style = if (symbol == Symbol.MOND) Fill else strich)
             if (symbol == Symbol.MOND_AUS) drawLine(farbe, p(4f, 3f), p(20f, 21f), strokeWidth = 1.8f * k, cap = StrokeCap.Round)
+        }
+        Symbol.DOPPELT -> {
+            // Doppelaufnahme: großes Bild, kleines Bild oben links darüber
+            drawRoundRect(farbe, p(3f, 6f), Size(18f * e, 14f * e), CornerRadius(3f * e), style = strich)
+            drawRoundRect(farbe, p(5.5f, 3.5f), Size(7f * e, 9f * e), CornerRadius(2f * e))
         }
         Symbol.HDR -> {
             // Kreis halb gefüllt: Helligkeitsumfang

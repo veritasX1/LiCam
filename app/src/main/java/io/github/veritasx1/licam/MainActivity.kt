@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
             addView(sucherHalter, 0, android.widget.FrameLayout.LayoutParams(0, 0))
         }
         sucherHalter.visibility = android.view.View.GONE
-        if (erlaubt) kameraStarten() else rechte.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        if (erlaubt) kameraStarten() else rechte.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
     private var hoechsterModus: android.view.Display.Mode? = null
@@ -248,7 +248,7 @@ class MainActivity : ComponentActivity() {
                         if (abgelehnt) {
                             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
                         } else {
-                            rechte.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+                            rechte.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                         }
                     }
                     .padding(horizontal = 24.dp, vertical = 12.dp),

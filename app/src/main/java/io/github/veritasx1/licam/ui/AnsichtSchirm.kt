@@ -260,8 +260,12 @@ fun AnsichtSchirm(zurueck: () -> Unit, geaendert: () -> Unit) {
             )
         }
         // Auftritt als Blatt mit Feder (vorher ohne Animation, Olaf: „die animation davon hängt auch“)
-        Box(Modifier.align(Alignment.BottomCenter)) {
-            li.material.LiErscheinen(aktuell.takeIf { info && bedienung }) { a -> Infoblatt(a, glasQuelle, Modifier.liBlattFlaeche()) { info = false } }
+        // LiErscheinen legt den Inhalt in eine eigene Fläche – unten ausrichten innerhalb (Michelle 0.8.44: das Blatt lag oben
+        // über Statusleiste und Kopfleiste)
+        li.material.LiErscheinen(aktuell.takeIf { info && bedienung }) { a ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                Infoblatt(a, glasQuelle, Modifier.liBlattFlaeche()) { info = false }
+            }
         }
     }
 }
@@ -377,7 +381,8 @@ private fun Infoblatt(a: Aufnahme, quelle: li.material.LiGlasQuelle, modifier: M
             .padding(start = 12.dp, end = 12.dp, bottom = 130.dp)
             .fillMaxWidth()
             // echtes Glas über dem Foto (helle Tönung wie Fotos › Info), statt nur durchscheinend
-            .liGlasFlaeche(quelle, RoundedCornerShape(22.dp), art = li.material.LiGlas.GROSS, toenung = 0x99F2F2F7.toInt(), dunkel = false)
+            // deckend getönt wie Fotos › Info am iPhone (Michelle: oben kaum getönt, Text überlagerte sich)
+            .liGlasFlaeche(quelle, RoundedCornerShape(22.dp), art = li.material.LiGlas.GROSS, toenung = 0xE6F2F2F7.toInt(), dunkel = false)
             .clickable { schliessen() }
             .padding(18.dp),
     ) {

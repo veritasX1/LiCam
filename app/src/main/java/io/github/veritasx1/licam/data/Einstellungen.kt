@@ -55,7 +55,9 @@ class Einstellungen(context: Context) {
     var doppeltBehalten by pref("doppelt_behalten", true)
     var qrScannen by pref("qr_scannen", true)
     var lauterFuerSerie by pref("lauter_serie", false)
-    var ortsangabe by pref("ortsangabe", false)
+    // Ort wie bei anderen Kamera-Apps über die Standortberechtigung des Systems (Olaf 25.10.: „jede kamera app fragt nach
+    // dem standort um diese daten zu schreiben“) – abgefragt beim ersten Start, Schalter bleibt zum Abschalten
+    var ortsangabe by pref("ortsangabe", true)
     var ausloeserton by pref("ausloeserton", true)
     /** Video mit 60 statt 30 Bildern je Sekunde, wo das Gerät es kann (d71a4216, iPhone: „HD · 60“). */
     var video60 by pref("video_60", false)

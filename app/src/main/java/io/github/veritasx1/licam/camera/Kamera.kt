@@ -287,7 +287,22 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         modus = neu
         einstellungen.letzterModus = neu
         qrText = null
-        binden()
+        // Neubinden nicht im Wisch: der Modus wechselt sofort und die Kapsel federt, gebunden wird danach (Michelles
+        // Mitschnitt 0.8.39: ein Moduswechsel blockierte den UI-Faden 473 ms im Touch-Handler); schnelles Weiterwischen
+        // ergibt eine Bindung
+        bindAufschub?.let { aufschubHandler.removeCallbacks(it) }
+        bindAufschub = Runnable { bindAufschub = null; binden() }.also { aufschubHandler.postDelayed(it, 260) }
+    }
+
+    private val aufschubHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var bindAufschub: Runnable? = null
+    private var abschnittOffen = false
+
+    /** Trace-Abschnitt „LiCam:…“ (sichtbar im Perfetto-Mitschnitt); schließt den vorigen. */
+    private fun abschnitt(name: String?) {
+        if (abschnittOffen) android.os.Trace.endSection()
+        abschnittOffen = name != null
+        if (name != null) android.os.Trace.beginSection("LiCam:$name")
     }
 
     fun wechseln() {
@@ -829,8 +844,17 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (!nimmtAuf) binden()
     }
 
-    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
     private fun binden() {
+        try {
+            abschnitt("binden-anfang")
+            binden0()
+        } finally {
+            abschnitt(null)
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun binden0() {
         val p = provider ?: return
         sucheUltraweit(p)
         // K17: Porträt bindet die logische Rückkamera (Haupt + Weit); Sucher und Foto kommen von der Hauptkamera
@@ -862,6 +886,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 )
                 .build()
         } ?: aufloesung
+        abschnitt("preview")
         val preview = Preview.Builder().setResolutionSelector(sucherAufloesung).apply {
             Messschalter.bildrate.takeIf { it > 0 }?.let { setTargetFrameRate(android.util.Range(it, it)) }
         }.build().also { it.surfaceProvider = vorschau.surfaceProvider }
@@ -872,6 +897,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             // Hohe Sensorauflösungen (z. B. 4080 × 3072) gibt CameraX nur frei, wenn sie vor der Bildrate stehen dürfen
             .apply { if (Messschalter.hochaufloesend) setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE) }
             .build()
+        abschnitt("capture")
         val capture = ImageCapture.Builder()
             // Während QuickTake das Foto (Standbild) in normaler Größe, sonst drückt es die Videogröße (Michelle 0.7.2:
             // QuickTake nur 720 × 960)
@@ -894,16 +920,19 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             VideoQualitaet.FHD -> Quality.FHD
             VideoQualitaet.UHD -> Quality.UHD
         }
+        abschnitt("recorder")
         val recorder = Recorder.Builder()
             // Videos immer 16:9: ein 4:3-Videoprofil in 1080p hat das g84 nicht, dann fiel es auf 960 × 720 zurück
             .setAspectRatio(AspectRatio.RATIO_16_9)
             .setQualitySelector(QualitySelector.from(qualitaet, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
             .build()
+        abschnitt("videoCapture")
         val videoCapture = VideoCapture.Builder(recorder).setTargetRotation(drehung).apply {
             // Zeitlupe: höchste Bildrate, die das Gerät in einer normalen Sitzung anbietet (K10)
             if (modus == Modus.ZEITLUPE && zeitlupeFps >= 60) setTargetFrameRate(android.util.Range(zeitlupeFps, zeitlupeFps))
             else if (modus == Modus.VIDEO && !mitVideo && videoFps == 60) setTargetFrameRate(android.util.Range(60, 60))
         }.build()
+        abschnitt("analyse")
         hdrPuffer.leeren()
         doppeltSteuern(p)
         // Porträt: Weitwinkel als eigenes Gerät neben CameraX (WeitStrom), sonst aus
@@ -979,6 +1008,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         } else {
             null
         }
+        abschnitt("bind")
         p.unbindAll()
         val cam = try {
             // Zeitraffer: nur Sucher und Analyse, damit die Kamera die volle Videoauflösung liefern kann
@@ -1002,6 +1032,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             }
         }
         camera = cam
+        abschnitt("nach-bind")
         if (pk != null) portraetWaechter(cam)
         foto = if (modus == Modus.ZEITRAFFER || modus == Modus.PANO || mitVideo || hdrPlusAktiv) null else capture
         panoKamera = cam

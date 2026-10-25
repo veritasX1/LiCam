@@ -4,7 +4,7 @@ import android.content.Intent
 
 /**
  * Messschalter für die Bindung im Fotomodus (Michelle 0.8.10: Foto ruckelt auch ohne Glas, Video nicht). Gesetzt per
- * `adb shell am start -n io.github.veritasx1.licam/.MainActivity --ez zsl true --ez glaseffekt false --ez hochaufloesend false
+ * `adb shell am start -n io.github.veritasx1.licam/.MainActivity --ez zsl true --ez glaseffekt false --ef glassigma 2 --ef glassaettigung 1 --ez hochaufloesend false
  * --ei sucherbreite 1440 --ei bildrate 30`; ohne Angabe gelten die Werte der App.
  */
 object Messschalter {
@@ -12,6 +12,9 @@ object Messschalter {
     var zsl = false
     /** Brechung des Livebilds unter dem Glas. */
     var glaseffekt = true
+    /** Unschärfe unter dem Glas in dp (iOS 27 fast klar, LiLaunch IOS27_KLEIN) und Sättigung (Kyant). */
+    var glasSigma = 1.25f
+    var glasSaettigung = 1.5f
     var hochaufloesend = true
     var sucherBreite = 0
     var bildrate = 0
@@ -20,10 +23,12 @@ object Messschalter {
         val e = intent?.extras ?: return
         if (e.containsKey("zsl")) zsl = e.getBoolean("zsl")
         if (e.containsKey("glaseffekt")) glaseffekt = e.getBoolean("glaseffekt")
+        if (e.containsKey("glassigma")) glasSigma = e.getFloat("glassigma")
+        if (e.containsKey("glassaettigung")) glasSaettigung = e.getFloat("glassaettigung")
         if (e.containsKey("hochaufloesend")) hochaufloesend = e.getBoolean("hochaufloesend")
         if (e.containsKey("sucherbreite")) sucherBreite = e.getInt("sucherbreite")
         if (e.containsKey("bildrate")) bildrate = e.getInt("bildrate")
     }
 
-    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, hochaufloesend=$hochaufloesend, sucherbreite=$sucherBreite, bildrate=$bildrate)"
+    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, sucherbreite=$sucherBreite, bildrate=$bildrate)"
 }

@@ -1,0 +1,337 @@
+package io.github.veritasx1.licam.camera
+
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
+import android.opengl.EGLSurface
+import android.opengl.GLES11Ext
+import android.opengl.GLES20
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.view.Surface
+import androidx.camera.core.CameraEffect
+import androidx.camera.core.SurfaceOutput
+import androidx.camera.core.SurfaceProcessor
+import androidx.camera.core.SurfaceRequest
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.util.concurrent.Executor
+
+/**
+ * Liquid Glass im Kamerastrom (e0ea79a3, Olaf 25.10.: „die glaselemente in licam sind noch auf dem alten stand“).
+ * Brechung, Unschärfe und Sättigung unter den Glasflächen rechnet die GPU in demselben Durchgang, in dem sie das
+ * Kamerabild für den Sucher zeichnet – einmal je Bild, ohne Nachlauf. Die Oberfläche (Compose) zeichnet nur Tönung,
+ * Lichtkante und Rand und bleibt ruhig; 0.8.14 (RenderEffect auf der Vorschau) kostete je Kamerabild eine eigene
+ * Ebene, 0.8.15 (Ausschnitt je Fläche) senkte die Anzeige auf 60 Hz.
+ */
+class GlasEffekt(prozessor: GlasProzessor) :
+    CameraEffect(PREVIEW, prozessor.ausfuehrer, prozessor, { Log.w("LiCam", "Glas-Effekt", it) })
+
+class GlasProzessor : SurfaceProcessor {
+    private val faden = HandlerThread("LiCam-Glas").apply { start() }
+    private val handler = Handler(faden.looper)
+    val ausfuehrer = Executor { handler.post(it) }
+
+    /** Glasflächen in Pixeln der Vorschau: je fünf Werte links, oben, rechts, unten, Eckenradius. */
+    @Volatile private var flaechen = FloatArray(0)
+    /** Sensor → Vorschau (PreviewView), nur auf dem Hauptfaden zu holen. */
+    @Volatile private var sensorZuAnsicht: Matrix? = null
+    /** Randband, größter Versatz und Unschärfe (σ) in Pixeln der Vorschau, Sättigung als Faktor. */
+    @Volatile private var werte = floatArrayOf(0f, 0f, 0f, 1f)
+
+    fun setze(flaechen: FloatArray, sensorZuAnsicht: Matrix?, band: Float, staerke: Float, sigma: Float, saettigung: Float) {
+        this.flaechen = flaechen
+        this.sensorZuAnsicht = sensorZuAnsicht
+        werte = floatArrayOf(band, staerke, sigma, saettigung)
+    }
+
+    private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
+    private var kontext: EGLContext = EGL14.EGL_NO_CONTEXT
+    private var konfig: EGLConfig? = null
+    private var leer: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var durch = 0
+    private var glas = 0
+    private var textur = 0
+    private var eingang: SurfaceTexture? = null
+    private val ausgaben = LinkedHashMap<SurfaceOutput, EGLSurface>()
+    private val stMatrix = FloatArray(16)
+    private val texMatrix = FloatArray(16)
+    private val pufferZuAnsicht = Matrix()
+    private val umkehr = Matrix()
+    private val m9 = FloatArray(9)
+    private val rects = FloatArray(MAX * 4)
+    private val radien = FloatArray(MAX)
+    private val ecken: FloatBuffer = ByteBuffer.allocateDirect(4 * 4 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+        // Ort (x, y) und Texturkoordinate (u, v) eines Vollbild-Vierecks als Streifen
+        put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0)
+    }
+    private val uv: FloatBuffer = ByteBuffer.allocateDirect(4 * 2 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+        put(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)); position(0)
+    }
+
+    override fun onInputSurface(request: SurfaceRequest) {
+        if (!bereit()) { request.willNotProvideSurface(); return }
+        val st = SurfaceTexture(textur).apply {
+            setDefaultBufferSize(request.resolution.width, request.resolution.height)
+            setOnFrameAvailableListener({ zeichnen(it) }, handler)
+        }
+        val surface = Surface(st)
+        eingang = st
+        request.provideSurface(surface, ausfuehrer) {
+            st.setOnFrameAvailableListener(null)
+            if (eingang === st) eingang = null
+            st.release()
+            surface.release()
+        }
+    }
+
+    override fun onOutputSurface(ausgabe: SurfaceOutput) {
+        if (!bereit()) { ausgabe.close(); return }
+        val surface = ausgabe.getSurface(ausfuehrer) {
+            ausgaben.remove(ausgabe)?.let { EGL14.eglDestroySurface(display, it) }
+            ausgabe.close()
+        }
+        val egl = EGL14.eglCreateWindowSurface(display, konfig, surface, intArrayOf(EGL14.EGL_NONE), 0)
+        if (egl == EGL14.EGL_NO_SURFACE) { ausgabe.close(); return }
+        ausgaben[ausgabe] = egl
+    }
+
+    private fun zeichnen(st: SurfaceTexture) {
+        if (st !== eingang || ausgaben.isEmpty()) {
+            runCatching { st.updateTexImage() }
+            return
+        }
+        st.updateTexImage()
+        st.getTransformMatrix(stMatrix)
+        val f = flaechen
+        val w = werte
+        val s2a = sensorZuAnsicht
+        for ((ausgabe, egl) in ausgaben) {
+            if (!EGL14.eglMakeCurrent(display, egl, egl, kontext)) continue
+            val groesse = ausgabe.size
+            GLES20.glViewport(0, 0, groesse.width, groesse.height)
+            ausgabe.updateTransformMatrix(texMatrix, stMatrix)
+            // Puffer → Vorschau: Glasflächen kennt die Oberfläche nur in Pixeln der Vorschau
+            val s2p = runCatching { ausgabe.sensorToBufferTransform }.getOrNull()
+            val n = if (f.isNotEmpty() && glas != 0 && s2a != null && s2p != null && s2p.invert(umkehr)) {
+                pufferZuAnsicht.set(umkehr)
+                pufferZuAnsicht.postConcat(s2a)
+                flaechenSetzen(f)
+            } else 0
+            if (n == 0) {
+                GLES20.glUseProgram(durch)
+                viereck(durch)
+            } else {
+                GLES20.glUseProgram(glas)
+                viereck(glas)
+                pufferZuAnsicht.getValues(m9)
+                // android.graphics.Matrix ist zeilenweise, GLSL-mat3 spaltenweise (GLES 2 kennt kein transpose)
+                GLES20.glUniformMatrix3fv(
+                    GLES20.glGetUniformLocation(glas, "uP2A"), 1, false,
+                    floatArrayOf(m9[0], m9[3], m9[6], m9[1], m9[4], m9[7], m9[2], m9[5], m9[8]), 0,
+                )
+                val ansichtZuPuffer = Matrix().also { pufferZuAnsicht.invert(it) }
+                ansichtZuPuffer.getValues(m9)
+                GLES20.glUniformMatrix2fv(
+                    GLES20.glGetUniformLocation(glas, "uA2P"), 1, false, floatArrayOf(m9[0], m9[3], m9[1], m9[4]), 0,
+                )
+                GLES20.glUniform2f(GLES20.glGetUniformLocation(glas, "uGroesse"), groesse.width.toFloat(), groesse.height.toFloat())
+                GLES20.glUniform4fv(GLES20.glGetUniformLocation(glas, "uRects"), MAX, rects, 0)
+                GLES20.glUniform1fv(GLES20.glGetUniformLocation(glas, "uRadien"), MAX, radien, 0)
+                GLES20.glUniform1i(GLES20.glGetUniformLocation(glas, "uAnzahl"), n)
+                GLES20.glUniform4f(GLES20.glGetUniformLocation(glas, "uWerte"), w[0], w[1], w[2], w[3])
+            }
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            EGLExt.eglPresentationTimeANDROID(display, egl, st.timestamp)
+            EGL14.eglSwapBuffers(display, egl)
+        }
+    }
+
+    private fun flaechenSetzen(f: FloatArray): Int {
+        var n = 0
+        var i = 0
+        while (i + 4 < f.size && n < MAX) {
+            rects[n * 4] = f[i]; rects[n * 4 + 1] = f[i + 1]; rects[n * 4 + 2] = f[i + 2]; rects[n * 4 + 3] = f[i + 3]
+            radien[n] = f[i + 4]
+            n++
+            i += 5
+        }
+        return n
+    }
+
+    private fun viereck(p: Int) {
+        val ort = GLES20.glGetAttribLocation(p, "aOrt")
+        val tex = GLES20.glGetAttribLocation(p, "aUv")
+        GLES20.glEnableVertexAttribArray(ort)
+        GLES20.glVertexAttribPointer(ort, 2, GLES20.GL_FLOAT, false, 0, ecken)
+        GLES20.glEnableVertexAttribArray(tex)
+        GLES20.glVertexAttribPointer(tex, 2, GLES20.GL_FLOAT, false, 0, uv)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(p, "uTex"), 1, false, texMatrix, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textur)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uBild"), 0)
+    }
+
+    /** EGL und Shader beim ersten Strom; schlägt etwas fehl, bekommt die Vorschau ihr Bild ohne diesen Umweg nicht. */
+    private fun bereit(): Boolean {
+        if (display != EGL14.EGL_NO_DISPLAY) return durch != 0
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val v = IntArray(2)
+        EGL14.eglInitialize(display, v, 0, v, 1)
+        val konfigs = arrayOfNulls<EGLConfig>(1)
+        val anzahl = IntArray(1)
+        EGL14.eglChooseConfig(
+            display,
+            intArrayOf(
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_NONE,
+            ),
+            0, konfigs, 0, 1, anzahl, 0,
+        )
+        konfig = konfigs[0] ?: return false
+        kontext = EGL14.eglCreateContext(display, konfig, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+        leer = EGL14.eglCreatePbufferSurface(display, konfig, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+        EGL14.eglMakeCurrent(display, leer, leer, kontext)
+        durch = programm(ECKEN, DURCH)
+        // Glas-Shader darf scheitern (anderer GPU-Treiber): dann läuft die Vorschau ungebrochen weiter
+        glas = programm(ECKEN, GLAS)
+        val t = IntArray(1)
+        GLES20.glGenTextures(1, t, 0)
+        textur = t[0]
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textur)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        Log.i("LiCam", "Glas-Effekt: Durchgang $durch, Glas $glas")
+        return durch != 0
+    }
+
+    private fun programm(ecken: String, flaeche: String): Int {
+        fun shader(art: Int, quelle: String): Int {
+            val s = GLES20.glCreateShader(art)
+            GLES20.glShaderSource(s, quelle)
+            GLES20.glCompileShader(s)
+            val ok = IntArray(1)
+            GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0)
+            if (ok[0] == 0) {
+                Log.w("LiCam", "Glas-Shader: " + GLES20.glGetShaderInfoLog(s))
+                GLES20.glDeleteShader(s)
+                return 0
+            }
+            return s
+        }
+        val e = shader(GLES20.GL_VERTEX_SHADER, ecken).takeIf { it != 0 } ?: return 0
+        val f = shader(GLES20.GL_FRAGMENT_SHADER, flaeche).takeIf { it != 0 } ?: return 0
+        val p = GLES20.glCreateProgram()
+        GLES20.glAttachShader(p, e)
+        GLES20.glAttachShader(p, f)
+        GLES20.glLinkProgram(p)
+        val ok = IntArray(1)
+        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
+        if (ok[0] == 0) {
+            Log.w("LiCam", "Glas-Programm: " + GLES20.glGetProgramInfoLog(p))
+            return 0
+        }
+        return p
+    }
+
+    companion object {
+        private const val MAX = 12
+
+        private const val ECKEN = """
+            attribute vec2 aOrt;
+            attribute vec2 aUv;
+            uniform mat4 uTex;
+            varying vec2 vTex;
+            varying vec2 vRoh;
+            void main() {
+                gl_Position = vec4(aOrt, 0.0, 1.0);
+                vTex = (uTex * vec4(aUv, 0.0, 1.0)).xy;
+                vRoh = aUv;
+            }
+        """
+
+        private const val DURCH = """
+            #extension GL_OES_EGL_image_external : require
+            precision mediump float;
+            uniform samplerExternalOES uBild;
+            varying vec2 vTex;
+            void main() { gl_FragColor = texture2D(uBild, vTex); }
+        """
+
+        /**
+         * Je Bildpunkt: liegt er (in Pixeln der Vorschau) in einer Glasfläche, holt das Randband das Bild von innen
+         * heran wie LiLaunch (Blender-Kurve, Olaf 23.10.: Band 11,6 pt, Mitte 1 : 1), darunter fast klare Unschärfe
+         * nach iOS 27 (σ 1,25 pt) und Kyants Sättigung 1,5. Außerhalb unverändert.
+         */
+        private const val GLAS = """
+            #extension GL_OES_EGL_image_external : require
+            precision highp float;
+            uniform samplerExternalOES uBild;
+            uniform mat4 uTex;
+            uniform mat3 uP2A;
+            uniform mat2 uA2P;
+            uniform vec2 uGroesse;
+            uniform vec4 uRects[12];
+            uniform float uRadien[12];
+            uniform int uAnzahl;
+            uniform vec4 uWerte;
+            varying vec2 vTex;
+            varying vec2 vRoh;
+
+            float kasten(vec2 p, vec2 h, float r) {
+                vec2 q = abs(p) - h + r;
+                return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+            }
+
+            vec4 hol(vec2 roh) { return texture2D(uBild, (uTex * vec4(roh, 0.0, 1.0)).xy); }
+
+            // Versatz in Pixeln der Vorschau → Rohkoordinate des Puffers (y nach oben)
+            vec2 roh(vec2 dv) {
+                vec2 dp = uA2P * dv;
+                return vec2(dp.x, -dp.y) / uGroesse;
+            }
+
+            void main() {
+                vec2 a = (uP2A * vec3(vRoh.x * uGroesse.x, (1.0 - vRoh.y) * uGroesse.y, 1.0)).xy;
+                for (int i = 0; i < 12; i++) {
+                    if (i >= uAnzahl) break;
+                    vec4 R = uRects[i];
+                    if (a.x < R.x || a.y < R.y || a.x > R.z || a.y > R.w) continue;
+                    vec2 h = (R.zw - R.xy) * 0.5;
+                    vec2 p = a - (R.xy + h);
+                    float r = min(uRadien[i], min(h.x, h.y));
+                    float d = kasten(p, h, r);
+                    if (d >= 0.0) continue;
+                    float b = min(uWerte.x, min(h.x, h.y));
+                    float t = clamp(-d / b, 0.0, 1.0);
+                    vec2 g = vec2(
+                        kasten(p + vec2(1.0, 0.0), h, r) - kasten(p - vec2(1.0, 0.0), h, r),
+                        kasten(p + vec2(0.0, 1.0), h, r) - kasten(p - vec2(0.0, 1.0), h, r));
+                    vec2 n = g / max(length(g), 1e-4);
+                    float k = (1.0 - t) * (1.0 - t);
+                    vec2 mitte = vRoh + roh(-n * uWerte.y * k);
+                    // 3 × 3 bilinear in 1,41 σ Abstand mit 1-2-1-Gewichten ≈ Gauß mit σ
+                    vec2 sx = roh(vec2(uWerte.z * 1.41, 0.0));
+                    vec2 sy = roh(vec2(0.0, uWerte.z * 1.41));
+                    vec4 c = hol(mitte) * 4.0
+                        + (hol(mitte + sx) + hol(mitte - sx) + hol(mitte + sy) + hol(mitte - sy)) * 2.0
+                        + hol(mitte + sx + sy) + hol(mitte + sx - sy) + hol(mitte - sx + sy) + hol(mitte - sx - sy);
+                    c /= 16.0;
+                    float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+                    gl_FragColor = vec4(clamp(mix(vec3(l), c.rgb, uWerte.w), 0.0, 1.0), 1.0);
+                    return;
+                }
+                gl_FragColor = texture2D(uBild, vTex);
+            }
+        """
+    }
+}

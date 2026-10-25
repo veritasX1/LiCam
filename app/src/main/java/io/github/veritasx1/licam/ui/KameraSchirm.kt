@@ -147,7 +147,7 @@ fun KameraSchirm(
     ausloeser: AusloeserSignal,
 ) {
     // Liquid Glass bricht das Livebild (Olaf 23.10.): eine Quelle für alle Glasflächen dieses Bildschirms
-    val liveGlas = remember { LiveGlas() }
+    val liveGlas = remember { LiveGlas(kamera.glasProzessor) }
     LiveGlasQuelle(liveGlas, kamera.vorschau)
     // Lage → Winkel der Bedienelemente: links gedreht (ROTATION_90) +90°, rechts gedreht (ROTATION_270) −90°; kopfüber
     // bleibt aufrecht wie am iPhone. Weich mit der Feder aus LiMaterial.

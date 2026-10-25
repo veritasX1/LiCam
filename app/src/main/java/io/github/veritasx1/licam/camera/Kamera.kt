@@ -62,6 +62,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
     }
 
+    /** Liquid Glass im Kamerastrom (e0ea79a3): Brechung und Unschärfe zeichnet die GPU mit jedem Sucherbild. */
+    val glasProzessor = GlasProzessor()
+    private val glasEffekt = GlasEffekt(glasProzessor)
+
     var modus by mutableStateOf(einstellungen.let { if (it.modusBehalten) it.letzterModus else Modus.FOTO })
         private set
     var front by mutableStateOf(false)
@@ -967,6 +971,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             // Was im Sucherrahmen zu sehen ist, ist auch auf dem Bild (1:1 schneidet aus 4:3)
             if (ausschnitt) vorschau.viewPort?.let { setViewPort(it) }
             addUseCase(preview)
+            if (Messschalter.glaseffekt) addEffect(glasEffekt)
             capture?.let { addUseCase(it) }
             video?.let { addUseCase(it) }
             analyse?.let { addUseCase(it) }

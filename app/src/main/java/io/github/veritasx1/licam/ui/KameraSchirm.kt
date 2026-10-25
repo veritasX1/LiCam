@@ -567,16 +567,17 @@ private fun KameraInhalt(
             }
         }
 
-        Lesen({ z.menue to z.bearbeiten }) { (offen, bearbeitenStart) ->
+        // offen/bearbeiten als Lambdas: das Menü liest sie nur in Animation und Platzierung (kein Neuzusammensetzen)
+        Lesen({ z.timer }) { timer ->
             Werkzeugmenue(
-                offen = offen,
+                offen = { z.menue },
                 kamera = kamera,
-                timer = z.timer,
+                timer = timer,
                 setzeTimer = { z.timer = it },
                 schliessen = { z.menue = false; z.bearbeiten = false },
                 zuEinstellungen = { z.menue = false; zuEinstellungen() },
                 einstellungen = einstellungen,
-                bearbeitenStart = bearbeitenStart,
+                bearbeitenStart = { z.bearbeiten },
             )
         }
     }

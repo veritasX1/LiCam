@@ -79,7 +79,9 @@ class MainActivity : ComponentActivity() {
                 .filter { it.physicalWidth == jetzt.physicalWidth && it.physicalHeight == jetzt.physicalHeight }
                 .maxByOrNull { it.refreshRate }
                 ?.let { m ->
+                    hoechsterModus = m
                     window.attributes = window.attributes.apply { preferredDisplayModeId = m.modeId }
+                    bildrateFestlegen()
                     android.util.Log.i("LiCam-Neu", "Anzeige: jetzt ${jetzt.refreshRate} Hz (Modus ${jetzt.modeId}), gewünscht ${m.refreshRate} Hz (Modus ${m.modeId}), " +
                         "Modi ${d.supportedModes.joinToString { "${it.modeId}:${it.physicalWidth}×${it.physicalHeight}@${it.refreshRate}" }}")
                 }
@@ -131,6 +133,23 @@ class MainActivity : ComponentActivity() {
         if (erlaubt) kameraStarten() else rechte.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
     }
 
+    private var hoechsterModus: android.view.Display.Mode? = null
+
+    /**
+     * Renderrate nicht unter der Höchstrate: Michelle sah in DisplayModeDirector bei offener LiCam die App-Stimme
+     * „RENDER_FRAME_RATE_RANGE 60 … 60“ neben dem 120-Hz-Grundmodus. Die Fensterfelder dafür sind nicht öffentlich;
+     * ab Android 15 begrenzt die Stromspar-Abstimmung Fenster mit „normaler“ Kategorie auf 60 Hz – für die Kamera aus,
+     * dazu Anheben bei Berührung. Auch nach onResume.
+     */
+    private fun bildrateFestlegen() {
+        if (android.os.Build.VERSION.SDK_INT < 35) return
+        runCatching {
+            window.setFrameRatePowerSavingsBalanced(false)
+            window.setFrameRateBoostOnTouchEnabled(true)
+            android.util.Log.i("LiCam-Neu", "Fenster: Bildraten-Stromsparen aus, Anheben bei Berührung an (Modus ${hoechsterModus?.refreshRate} Hz)")
+        }.onFailure { android.util.Log.w("LiCam-Neu", "Fenster-Bildrate", it) }
+    }
+
     private val sucherHalter by lazy { io.github.veritasx1.licam.ui.Sucherrahmen(this) }
     private var sucherRahmen: android.graphics.Rect? = null
 
@@ -166,6 +185,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        bildrateFestlegen()
         // Vollbild wie die iOS-Kamera: Leisten nur auf Wisch
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.navigationBars())

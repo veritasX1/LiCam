@@ -42,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.alpha
@@ -72,25 +74,41 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun Werkzeugmenue(
-    offen: Boolean,
+    offen: () -> Boolean,
     kamera: Kamera,
     timer: Int,
     setzeTimer: (Int) -> Unit,
     schliessen: () -> Unit,
     zuEinstellungen: () -> Unit,
     einstellungen: Einstellungen,
-    bearbeitenStart: Boolean,
+    bearbeitenStart: () -> Boolean,
 ) {
     Neu("Werkzeugmenue")
     var gewaehlt by remember { mutableStateOf<Werkzeug?>(null) }
     // iOS 27 (K8): „Bearbeiten“ – Werkzeug antippen = über dem Rahmen hinzufügen, „–“ = entfernen, je Modus getrennt
-    var bearbeiten by remember(offen, bearbeitenStart) { mutableStateOf(offen && bearbeitenStart) }
-    if (!offen && gewaehlt != null) gewaehlt = null
+    var bearbeiten by remember { mutableStateOf(false) }
+    // [offen] wird nur hier (snapshotFlow), in der Animation und in der Platzierung gelesen – nicht im Körper: sonst
+    // setzte sich das ganze Menü bei jedem Öffnen neu zusammen (Michelles Mitschnitt 0.8.37: ≈ 21 ms je Wechsel)
+    val sichtbar = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { offen() to bearbeitenStart() }.collect { (o, b) ->
+            bearbeiten = o && b
+            if (!o) gewaehlt = null
+            launch { sichtbar.animateTo(if (o) 1f else 0f, tween(if (o) 220 else 180)) }
+        }
+    }
+    val zu by remember { androidx.compose.runtime.derivedStateOf { !offen() && sichtbar.value == 0f } }
     val leiste = einstellungen.leiste(kamera.modus)
-    AnimatedVisibility(offen, enter = fadeIn(tween(160)), exit = fadeOut(tween(160))) {
+    run {
         Box(
             Modifier
                 .fillMaxSize()
+                // Schleier: geschlossen außerhalb des Bildschirms (fängt keine Tipps), sonst weich eingeblendet
+                .layout { messbar, grenzen ->
+                    val p = messbar.measure(grenzen)
+                    layout(p.width, p.height) { p.place(0, if (zu) 100_000 else 0) }
+                }
+                .graphicsLayer { alpha = sichtbar.value }
                 .background(Color(0x33000000))
                 .pointerInput(gewaehlt) {
                     // Bei offenen Stilen wechselt Wischen über den Sucher den Stil (iOS, Recherche 1.6)
@@ -107,15 +125,13 @@ fun Werkzeugmenue(
         // Das Blatt bleibt zusammengesetzt und in voller Größe; geschlossen liegt es nur weit außerhalb des Bildschirms
         // (Michelle 0.8.35: mit Größe 0 vermaß das Öffnen alles neu und baute jede Glasebene neu auf – Menü 23 %,
         // Slow UI 27). Ein Platzierungswechsel kostet weder Messen noch Neuaufbau; draußen fängt es keine Tipps.
-        val sichtbar by androidx.compose.animation.core.animateFloatAsState(if (offen) 1f else 0f, tween(if (offen) 220 else 180), label = "blatt")
-        val zu by remember(offen) { androidx.compose.runtime.derivedStateOf { !offen && sichtbar == 0f } }
         Box(
             Modifier
                 .layout { messbar, grenzen ->
                     val p = messbar.measure(grenzen)
                     layout(p.width, p.height) { p.place(0, if (zu) 100_000 else 0) }
                 }
-                .graphicsLayer { alpha = sichtbar; translationY = (1f - sichtbar) * size.height / 3f },
+                .graphicsLayer { alpha = sichtbar.value; translationY = (1f - sichtbar.value) * size.height / 3f },
         ) {
             Column(
                 Modifier

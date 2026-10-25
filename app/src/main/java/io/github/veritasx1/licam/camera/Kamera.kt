@@ -331,6 +331,21 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun beenden() {
         lage.disable()
         aufnahme?.stop()
+        // selbst abbinden: sonst startete CameraX in onStart mit der alten, zerstörten Sucherfläche und baute die Sitzung
+        // kurz darauf ein zweites Mal auf (Michelles Mitschnitt: 0,13 s + 1,95 s, 2 s Schwarz bei der Rückkehr)
+        runCatching { provider?.unbindAll() }
+        camera = null
+        abgebunden = true
+    }
+
+    private var abgebunden = false
+
+    /** Nach der Rückkehr: einmal binden, wenn die Oberfläche steht (MainActivity.onResume → nach dem nächsten Layout). */
+    fun fortsetzen() {
+        if (!abgebunden) return
+        abgebunden = false
+        lage.enable()
+        binden()
     }
 
     fun schliessen() {

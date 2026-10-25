@@ -212,6 +212,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Kamera erst nach dem Layout binden, wenn die Sucherfläche neu angelegt ist – eine Sitzung statt zwei
+        window.decorView.post { kamera?.fortsetzen() }
         bildrateFestlegen()
         // Vollbild wie die iOS-Kamera: Leisten nur auf Wisch
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -225,8 +227,14 @@ class MainActivity : ComponentActivity() {
         kamera?.ladeLetzte()
     }
 
-    override fun onStop() {
+    override fun onPause() {
+        // Startbild sichern, solange die Fläche des Suchers noch gültig ist – in onStop lieferte PreviewView.bitmap oft
+        // nichts mehr, dann wurde nie ein Startbild gespeichert (Michelle: Kaltstart zeigte nur Schwarz)
         kamera?.startbildSichern()
+        super.onPause()
+    }
+
+    override fun onStop() {
         kamera?.beenden()
         super.onStop()
     }

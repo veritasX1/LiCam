@@ -2,7 +2,11 @@
 <resources>
     <!-- Sucher randlos, schwarz wie die iOS-Kamera; Leisten durchsichtig -->
     <style name="LiCam" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+        <!-- Startfenster dunkelgrau statt schwarz, ohne Symbol (09f7ef20, Olaf: Laden verschleiern): der Übergang ins
+             Startbild bzw. Livebild fällt weicher aus -->
+        <item name="android:windowBackground">@color/start_grund</item>
+        <item name="android:windowSplashScreenBackground">@color/start_grund</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLayoutInDisplayCutoutMode">always</item>

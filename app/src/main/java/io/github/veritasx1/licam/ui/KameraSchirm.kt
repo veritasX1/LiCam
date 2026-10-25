@@ -313,7 +313,10 @@ private fun KameraInhalt(
                     android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(it)).asComposeRenderEffect()
                 }
             }
-            AndroidView({ kamera.vorschau }, Modifier.fillMaxSize().graphicsLayer { renderEffect = stilEffekt })
+            AndroidView(
+                { ctx -> Sucherrahmen(ctx).apply { (kamera.vorschau.parent as? android.view.ViewGroup)?.removeView(kamera.vorschau); addView(kamera.vorschau) } },
+                Modifier.fillMaxSize().graphicsLayer { renderEffect = stilEffekt },
+            )
             if (einstellungen.raster) Raster()
             if (einstellungen.wasserwaage) Wasserwaage()
             z.fokus?.let { Fokusrahmen(it, z.fokusZeit, kamera, onAus = { if (!kamera.gesperrt) z.fokus = null }) }
@@ -488,6 +491,17 @@ private fun KameraInhalt(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             kamera.qrText?.takeIf { kamera.modus == Modus.FOTO && !z.menue }?.let { QrKapsel(it) }
+            if (kamera.modus == Modus.PORTRAET && !aufnahmeLaeuft) {
+                // K17 Beta (Michelle 9a5a9c6a): Grenzen stehen in der Hilfe; hier nur der Hinweis
+                BasicText(
+                    stringResource(R.string.portrait_beta),
+                    Modifier
+                        .padding(bottom = 10.dp)
+                        .glas(RoundedCornerShape(50), druecken = false)
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = TextStyle(color = KameraGelb, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                )
+            }
             if (!(aufnahmeLaeuft && kamera.modus == Modus.PANO)) Zoomstufen(kamera, z) else Spacer(Modifier.height(38.dp))
             Spacer(Modifier.height(14.dp))
             // iOS 27 (027ad315, Michelle am iPhone SE 2): Der Auslöser (Ø 55 im Glasring Ø 66) schwebt allein; darunter

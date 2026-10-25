@@ -4,6 +4,9 @@
     <string name="mode_photo">Foto</string>
     <string name="mode_video">Video</string>
     <string name="mode_pano">Pano</string>
+    <string name="mode_portrait">Porträt</string>
+    <string name="portrait_beta">Beta · Tiefe aus zwei Kameras</string>
+    <string name="portrait_failed">Porträt: Tiefe nicht berechnet, Foto ohne Unschärfe gesichert</string>
     <string name="pano_hint">Bewege das Gerät gleichmäßig in Pfeilrichtung.</string>
     <string name="pano_line">Auf der Mittellinie bleiben.</string>
     <string name="mode_slomo">Slo-Mo</string>

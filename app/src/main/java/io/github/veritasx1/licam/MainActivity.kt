@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Höchste Bildwiederholrate wie am iPhone (ProMotion): die 30-fps-Sucheroberfläche zog das Display sonst auf 60 Hz
         // (Michelle 0.8.21), Bedienung und Glas sollen mit 120 Hz laufen
+        android.util.Log.i("LiCam-Neu", "Anzeige: display ${display?.mode?.refreshRate} Hz")
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) display?.let { d ->
             val jetzt = d.mode
             d.supportedModes

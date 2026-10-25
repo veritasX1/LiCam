@@ -12,6 +12,8 @@ enum class Modus(val video: Boolean, val titel: Int) {
     ZEITLUPE(true, io.github.veritasx1.licam.R.string.mode_slomo),
     VIDEO(true, io.github.veritasx1.licam.R.string.mode_video),
     FOTO(false, io.github.veritasx1.licam.R.string.mode_photo),
+    // K17: Porträt über Stereo-Tiefe (Beta), nur mit logischer Mehrfachkamera auf der Rückseite
+    PORTRAET(false, io.github.veritasx1.licam.R.string.mode_portrait),
     PANO(false, io.github.veritasx1.licam.R.string.mode_pano),
 }
 

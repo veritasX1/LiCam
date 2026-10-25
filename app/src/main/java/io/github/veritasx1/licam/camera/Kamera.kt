@@ -145,6 +145,17 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     var stilFarbe by mutableFloatStateOf(0f)
     var stilPalette by mutableFloatStateOf(1f)
     private var ultraweitGesucht = false
+
+    /** K17: logische Rückkamera aus Haupt- und Weitwinkel (Kamera 3 am g84) mit den physischen Ids und der Geometrie. */
+    private class PortraetKamera(val selektor: CameraSelector, val hauptId: String, val weitId: String, val geometrie: Portraet.Geometrie)
+    private var portraetKamera: PortraetKamera? = null
+    /** Letztes Weitwinkelbild (nur Helligkeit), vom Analysestrom laufend ersetzt. */
+    @Volatile private var weitBild: ByteArray? = null
+    @Volatile private var weitMasse = IntArray(3)   // Breite, Höhe, Zeilenlänge
+    /** Fokuspunkt als Anteil im Sucher (für die Schärfeebene des Porträts). */
+    private var fokusAnteil = 0.5f to 0.5f
+    /** „Tiefe anpassen“ (0 … 1), ab Werk wie f/2,8 am iPhone. */
+    var portraetStaerke by mutableFloatStateOf(0.6f)
     /** Zoom, mit dem die nächste Bindung beginnt (Wechsel zwischen Ultraweitwinkel und Hauptkamera). */
     private var zielZoom = 1f
 
@@ -221,7 +232,9 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         private set
 
     /** Modi, die dieses Gerät kann, in Rad-Reihenfolge. */
-    fun modi(): List<Modus> = Modus.entries.filter { it != Modus.ZEITLUPE || zeitlupeFps >= 60 }
+    fun modi(): List<Modus> = Modus.entries.filter {
+        (it != Modus.ZEITLUPE || zeitlupeFps >= 60) && (it != Modus.PORTRAET || (portraetKamera != null && !front))
+    }
 
     /** Ein Schritt im Modusrad: −1 = nach links (Richtung Zeitraffer), +1 = nach rechts (Richtung Foto). */
     fun modusSchritt(schritt: Int) {
@@ -305,6 +318,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun fokus(x: Float, y: Float, sperren: Boolean) {
         val cam = camera ?: return
         val punkt = vorschau.meteringPointFactory.createPoint(x, y)
+        if (vorschau.width > 0 && vorschau.height > 0) fokusAnteil = (x / vorschau.width).coerceIn(0f, 1f) to (y / vorschau.height).coerceIn(0f, 1f)
         val aktion = FocusMeteringAction.Builder(punkt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
             .apply { if (sperren) disableAutoCancel() }
             .build()
@@ -321,6 +335,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Foto mit Auslöser, Lautstärketaste oder Timer. */
     fun foto(fertig: (Uri?) -> Unit = {}) {
         val capture = foto ?: return
+        if (modus == Modus.PORTRAET && portraetKamera != null && mehrbildFertig < 0) { portraetFoto(capture); return }
         // f0faeb77 (Michelle: „3 Tipps → 2 Fotos“): läuft noch eine Reihe, wird der Tipp vorgemerkt statt verworfen
         if (mehrbildFertig >= 0) { vorgemerkt++; return }
         if (modus == Modus.FOTO && (nachtAktiv || hdr)) {
@@ -793,10 +808,14 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (!nimmtAuf) binden()
     }
 
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
     private fun binden() {
         val p = provider ?: return
         sucheUltraweit(p)
+        // K17: Porträt bindet die logische Rückkamera (Haupt + Weit); Sucher und Foto kommen von der Hauptkamera
+        val pk = portraetKamera.takeIf { modus == Modus.PORTRAET && !front }
         val selektor = when {
+            pk != null -> pk.selektor
             front -> CameraSelector.DEFAULT_FRONT_CAMERA
             ultraweit -> ultraweitSelektor ?: CameraSelector.DEFAULT_BACK_CAMERA
             else -> CameraSelector.DEFAULT_BACK_CAMERA
@@ -860,7 +879,38 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             if (modus == Modus.ZEITLUPE && zeitlupeFps >= 60) setTargetFrameRate(android.util.Range(zeitlupeFps, zeitlupeFps))
             else if (modus == Modus.VIDEO && !mitVideo && videoFps == 60) setTargetFrameRate(android.util.Range(60, 60))
         }.build()
-        val analyse = if (modus == Modus.PANO) {
+        val analyse = if (pk != null) {
+            // Weitwinkel als zweites Auge: physische Kamera, YUV (physische Ströme können oft kein JPEG), nur Helligkeit
+            weitBild = null
+            val b = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+                        .setResolutionStrategy(
+                            androidx.camera.core.resolutionselector.ResolutionStrategy(
+                                android.util.Size(1280, 960), androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                            ),
+                        )
+                        .build(),
+                )
+            androidx.camera.camera2.interop.Camera2Interop.Extender(b).setPhysicalCameraId(pk.weitId)
+            b.build().also {
+                it.setAnalyzer(analyseArbeiter) { bild ->
+                    bild.use { im ->
+                        val y = im.planes[0]
+                        val zeile = y.rowStride
+                        val ziel = weitBild?.takeIf { a -> a.size == zeile * im.height } ?: ByteArray(zeile * im.height)
+                        val buf = y.buffer
+                        buf.rewind()
+                        buf.get(ziel, 0, minOf(ziel.size, buf.remaining()))
+                        weitMasse = intArrayOf(im.width, im.height, zeile)
+                        weitBild = ziel
+                    }
+                }
+            }
+        } else if (modus == Modus.PANO) {
             // Panorama: Analysebilder 4:3, groß genug für ein scharfes Ergebnis (PanoAufnahme)
             ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -970,6 +1020,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     private fun sucheUltraweit(p: ProcessCameraProvider) {
         if (ultraweitGesucht) return
         ultraweitGesucht = true
+        portraetKamera = runCatching { suchePortraet(p) }.onFailure { Log.w(TAG, "Porträt-Kamera", it) }.getOrNull()
+        Log.i(TAG, "Porträt-Kamera: ${portraetKamera?.let { "Haupt ${it.hauptId}, Weit ${it.weitId}, Anteil ${it.geometrie.anteil}, Richtung ${it.geometrie.richtungX}/${it.geometrie.richtungY}, quer ${it.geometrie.quer}" } ?: "keine"}")
         fun weite(info: androidx.camera.core.CameraInfo): Float? = runCatching {
             val c = androidx.camera.camera2.interop.Camera2CameraInfo.from(info)
             val brennweite = c.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()
@@ -985,6 +1037,146 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (kandidat.second < hauptWeite * 1.3f) return
         ultraweitSelektor = kandidat.first.cameraSelector
         ultraweitFaktor = ((hauptWeite / kandidat.second) * 10).roundToInt() / 10f
+    }
+
+    /**
+     * K17: logische Rückkamera mit mindestens zwei physischen Kameras (Michelle am g84: Kamera 3 = 0 Haupt + 2 Weit).
+     * Haupt = längste Brennweite, Weit = kürzeste. Dazu der Mittelausschnitt des Weitwinkels, der dem Hauptbild
+     * entspricht, und die Richtung der Basislinie im Sensorbild.
+     */
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun suchePortraet(p: ProcessCameraProvider): PortraetKamera? {
+        val logisch = p.availableCameraInfos.firstOrNull {
+            it.lensFacing == CameraSelector.LENS_FACING_BACK && it.isLogicalMultiCameraSupported && it.physicalCameraInfos.size >= 2
+        } ?: return null
+        val manager = context.getSystemService(android.hardware.camera2.CameraManager::class.java)
+        data class Phys(val id: String, val brennweite: Float, val breite: Float, val pose: FloatArray?, val lage: Int)
+        val phys = logisch.physicalCameraInfos.mapNotNull { info ->
+            val id = androidx.camera.camera2.interop.Camera2CameraInfo.from(info).cameraId
+            val c = manager.getCameraCharacteristics(id)
+            val f = c.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: return@mapNotNull null
+            val s = c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return@mapNotNull null
+            Phys(id, f, s.width, c.get(android.hardware.camera2.CameraCharacteristics.LENS_POSE_TRANSLATION),
+                c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 90)
+        }
+        val haupt = phys.maxByOrNull { it.brennweite / it.breite } ?: return null
+        val weit = phys.minByOrNull { it.brennweite / it.breite } ?: return null
+        if (haupt.id == weit.id) return null
+        // Bildfeld der Hauptkamera als Anteil des Weitwinkels (tan der halben Bildwinkel = Sensorbreite / 2f)
+        val anteil = ((haupt.breite / haupt.brennweite) / (weit.breite / weit.brennweite)).coerceIn(0.1f, 1f)
+        // Basislinie: LENS_POSE_TRANSLATION in Gerätekoordinaten (x rechts, y oben); bei Sensorlage 90/270 liegen die
+        // Bildachsen quer dazu. Fehlt sie, wird in beide Richtungen gesucht.
+        val ph = haupt.pose
+        val pw = weit.pose
+        val geometrie = if (ph != null && pw != null && ph.size >= 2 && pw.size >= 2) {
+            val tx = pw[0] - ph[0]
+            val ty = pw[1] - ph[1]
+            val (rx, ry) = if (haupt.lage == 90 || haupt.lage == 270) ty to tx else tx to ty
+            val l = kotlin.math.sqrt(rx * rx + ry * ry)
+            if (l > 1e-5f) Portraet.Geometrie(anteil, rx / l, ry / l) else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
+        } else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
+        return PortraetKamera(logisch.cameraSelector, haupt.id, weit.id, geometrie)
+    }
+
+    /** K17: Haupt-JPEG und gleichzeitiges Weitwinkelbild, Tiefe, Unschärfe, Sichern; Original und Tiefe privat. */
+    private fun portraetFoto(capture: ImageCapture) {
+        val pk = portraetKamera ?: return foto0(capture)
+        val ausgeloest = System.currentTimeMillis()
+        rueckmeldung()
+        vorschau.bitmap?.let { b ->
+            val s = 192f / minOf(b.width, b.height)
+            letzte = Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true)
+        }
+        val (fx, fy) = fokusAnteil
+        val staerke = portraetStaerke
+        capture.takePicture(arbeiter, object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(image: androidx.camera.core.ImageProxy) {
+                val puffer = image.planes[0].buffer
+                val jpeg = ByteArray(puffer.remaining()).also { puffer.get(it) }
+                val drehungBild = image.imageInfo.rotationDegrees
+                image.close()
+                // Weitwinkelbild vom selben Augenblick (Analysestrom, Synchronisierung nur ungefähr)
+                val weit = weitBild
+                val masse = weitMasse.copyOf()
+                haupt.execute { rechnet++ }
+                rechenArbeiter.execute {
+                    val t0 = android.os.SystemClock.elapsedRealtime()
+                    // Fokus aus dem Sucher (hochkant) in die Sensorlage des Bilds
+                    val (sx, sy) = when (drehungBild) {
+                        90 -> fy to 1f - fx
+                        180 -> 1f - fx to 1f - fy
+                        270 -> 1f - fy to fx
+                        else -> fx to fy
+                    }
+                    val tiefe = if (weit == null) null else runCatching {
+                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy)
+                    }.onFailure { Log.w(TAG, "Porträt-Tiefe", it) }.getOrNull()
+                    val t1 = android.os.SystemClock.elapsedRealtime()
+                    var fertig: ByteArray = jpeg
+                    if (tiefe != null) {
+                        val bild = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+                        val weich = bild?.let { PortraetGpu.unschaerfen(it, tiefe, staerke) }
+                        bild?.recycle()
+                        if (weich != null) {
+                            fertig = java.io.ByteArrayOutputStream().also { weich.compress(Bitmap.CompressFormat.JPEG, 95, it); weich.recycle() }.toByteArray()
+                        }
+                    } else {
+                        haupt.execute { fehler = context.getString(io.github.veritasx1.licam.R.string.portrait_failed) }
+                    }
+                    Log.i(TEMPO, "Porträt: Tiefe ${t1 - t0} ms (${if (tiefe == null) "keine" else "Fokus ${"%.2f".format(tiefe.fokus)}"}), Unschärfe+JPEG ${android.os.SystemClock.elapsedRealtime() - t1} ms, Weit ${masse[0]}×${masse[1]}")
+                    val uri = sichern(fertig, jpeg, drehungBild, ausgeloest)
+                    // Original und Tiefe privat für „Tiefe anpassen“ und Räumliche Szene (33ba2718)
+                    if (uri != null && tiefe != null) runCatching {
+                        val ordner = java.io.File(context.filesDir, "tiefe").apply { mkdirs() }
+                        val id = android.content.ContentUris.parseId(uri)
+                        java.io.File(ordner, "$id.jpg").writeBytes(jpeg)
+                        java.io.DataOutputStream(java.io.File(ordner, "$id.tiefe").outputStream().buffered()).use { o ->
+                            o.writeInt(tiefe.breite); o.writeInt(tiefe.hoehe); o.writeFloat(tiefe.fokus)
+                            tiefe.naehe.forEach { o.writeFloat(it) }
+                        }
+                    }.onFailure { Log.w(TAG, "Porträt-Tiefe sichern", it) }
+                    ladeLetzte()
+                    haupt.execute { rechnet = (rechnet - 1).coerceAtLeast(0) }
+                }
+            }
+
+            override fun onError(e: ImageCaptureException) {
+                Log.w(TAG, "Porträt-Aufnahme", e)
+                haupt.execute { fehler = e.message }
+            }
+        })
+    }
+
+    /** Sichert ein fertiges JPEG mit Datum vom Auslösen, EXIF aus [quelle], Drehung und Ort; gibt die Uri zurück. */
+    private fun sichern(jpeg: ByteArray, quelle: ByteArray, drehungBild: Int, ausgeloest: Long): Uri? {
+        val resolver = context.contentResolver
+        val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, Ablage.fotoWerte(ausgeloest)) ?: return null
+        resolver.openOutputStream(uri)?.use { it.write(jpeg) }
+        runCatching {
+            resolver.openFileDescriptor(uri, "rw")?.use { fd ->
+                val exif = androidx.exifinterface.media.ExifInterface(fd.fileDescriptor)
+                runCatching {
+                    val q = androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(quelle))
+                    io.github.veritasx1.licam.data.Stil.EXIF_FELDER.forEach { f -> q.getAttribute(f)?.let { exif.setAttribute(f, it) } }
+                }
+                val stempel = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
+                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL, stempel)
+                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME, stempel)
+                exif.setAttribute(
+                    androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                    when (drehungBild) {
+                        90 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90
+                        180 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180
+                        270 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270
+                        else -> androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+                    }.toString(),
+                )
+                if (einstellungen.ortsangabe) ort()?.let { exif.setGpsInfo(it) }
+                exif.saveAttributes()
+            }
+        }
+        gestalten(uri)
+        return uri
     }
 
     /** [ausschnitt]: Sucherrahmen auf alle Ströme anwenden; QuickTake nicht, sonst schneidet er das Video auf 4:3. */

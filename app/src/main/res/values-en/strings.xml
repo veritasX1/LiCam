@@ -3,6 +3,9 @@
     <string name="mode_photo">Photo</string>
     <string name="mode_video">Video</string>
     <string name="mode_pano">Pano</string>
+    <string name="mode_portrait">Portrait</string>
+    <string name="portrait_beta">Beta · depth from two cameras</string>
+    <string name="portrait_failed">Portrait: no depth computed, photo saved without blur</string>
     <string name="pano_hint">Move continuously in the direction of the arrow.</string>
     <string name="pano_line">Keep the arrow on the center line.</string>
     <string name="mode_slomo">Slo-Mo</string>

@@ -48,6 +48,29 @@ fun beobachteFenster(wurzel: android.view.View) {
     }
 }
 
+/**
+ * Rahmen um den Sucher: schreibt mit, welche View darin ungültig wird (I:Klasse) und alle 5 s, wer das auslöst
+ * (Stacktrace). Michelle 0.8.23: ≈ 16-mal/s wird die AndroidView des Suchers ungültig, ohne Compose und ohne Glas.
+ */
+class Sucherrahmen(context: android.content.Context) : android.widget.FrameLayout(context) {
+    private var zuletzt = 0L
+
+    override fun onDescendantInvalidated(child: android.view.View, target: android.view.View) {
+        Zaehler.zaehle("I:" + target.javaClass.simpleName)
+        val jetzt = android.os.SystemClock.uptimeMillis()
+        if (jetzt - zuletzt > 5000) {
+            zuletzt = jetzt
+            Log.i("LiCam-Neu", "ungültig durch ${target.javaClass.name}", Throwable("Aufrufer"))
+        }
+        super.onDescendantInvalidated(child, target)
+    }
+
+    override fun invalidate() {
+        Zaehler.zaehle("I:Sucherrahmen")
+        super.invalidate()
+    }
+}
+
 /** Zählt jedes Neuzusammensetzen der umgebenden Composable. */
 @Composable
 fun Neu(name: String) {

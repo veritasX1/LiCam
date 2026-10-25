@@ -50,8 +50,9 @@ class LiveGlas(private val prozessor: GlasProzessor) {
     private fun bildrateWuenschen() {
         val v = vorschau ?: return
         val kind = (0 until v.childCount).map { v.getChildAt(it) }.firstOrNull()
-        val hz = v.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: return
+        val hz = v.display?.supportedModes?.maxOfOrNull { it.refreshRate }
         android.util.Log.i("LiCam-Neu", "Sucher: ${kind?.javaClass?.simpleName}, Anzeige ${v.display?.mode?.refreshRate} Hz, wünsche $hz Hz")
+        if (hz == null) return
         val sv = kind as? android.view.SurfaceView ?: return
         runCatching {
             sv.holder.surface.setFrameRate(hz, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)

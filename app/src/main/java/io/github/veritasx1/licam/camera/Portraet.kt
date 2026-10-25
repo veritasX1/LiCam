@@ -70,16 +70,18 @@ object Portraet {
         val reichweite = (w * 0.08f).roundToInt().coerceAtLeast(6)
         val quer = g.quer
         val block = 3   // Fenster 7 × 7
-        // Blockvergleich entlang einer Achse (±quer), auf 4 Fäden verteilt (Michelle 0.8.31: 10 s); liefert Bestkosten und Versatz
+        // Blockvergleich entlang einer Achse (±quer), auf 4 Fäden verteilt (Michelle 0.8.31: 10 s); liefert Bestkosten und
+        // Versatz. Die Kosten je Versatz (bestes quer) bleiben als Würfel stehen: daraus der Versatz auf Bruchteile eines
+        // Bildpunkts (Parabel durch die Nachbarn, wie Pixel 2) – bei 256 px Breite trennen 1 m und unendlich nur ≈ 2 px
         fun suche(ref: FloatArray, ziel: FloatArray, rx: Float, ry: Float, quer: Int): Pair<FloatArray, FloatArray> {
-            val verschiebungen = (-reichweite..reichweite).flatMap { d -> (-quer..quer).map { q -> d to q } }
-            val teile = verschiebungen.chunked((verschiebungen.size + 3) / 4).map { teil ->
-                java.util.concurrent.CompletableFuture.supplyAsync {
-                    val best = FloatArray(w * h) { Float.MAX_VALUE }
-                    val vers = FloatArray(w * h)
+            val anzahl = 2 * reichweite + 1
+            val wuerfel = Array(anzahl) { FloatArray(w * h) { Float.MAX_VALUE } }
+            (0 until anzahl).chunked((anzahl + 3) / 4).map { teil ->
+                java.util.concurrent.CompletableFuture.runAsync {
                     val kosten = FloatArray(w * h)
                     val zeile = FloatArray(w * h)
-                    for ((d, q) in teil) {
+                    for (di in teil) for (q in -quer..quer) {
+                        val d = di - reichweite
                         val dx = (d * rx - q * ry).roundToInt()
                         val dy = (d * ry + q * rx).roundToInt()
                         for (y in 0 until h) {
@@ -90,14 +92,26 @@ object Portraet {
                             }
                         }
                         kasten(kosten, zeile, w, h, block)
-                        for (i in 0 until w * h) if (kosten[i] < best[i]) { best[i] = kosten[i]; vers[i] = d.toFloat() }
+                        val c = wuerfel[di]
+                        for (i in 0 until w * h) if (kosten[i] < c[i]) c[i] = kosten[i]
                     }
-                    best to vers
                 }
-            }.map { it.get() }
+            }.forEach { it.get() }
             val best = FloatArray(w * h) { Float.MAX_VALUE }
             val versatz = FloatArray(w * h)
-            for ((bt, vt) in teile) for (i in 0 until w * h) if (bt[i] < best[i]) { best[i] = bt[i]; versatz[i] = vt[i] }
+            for (i in 0 until w * h) {
+                var bi = 0
+                for (di in 0 until anzahl) if (wuerfel[di][i] < wuerfel[bi][i]) bi = di
+                val c0 = wuerfel[bi][i]
+                var fein = 0f
+                if (bi in 1 until anzahl - 1) {
+                    val cm = wuerfel[bi - 1][i]; val cp = wuerfel[bi + 1][i]
+                    val nenner = cm - 2 * c0 + cp
+                    if (nenner > 1e-6f) fein = ((cm - cp) / (2 * nenner)).coerceIn(-0.5f, 0.5f)
+                }
+                best[i] = c0
+                versatz[i] = bi - reichweite + fein
+            }
             return best to versatz
         }
         // Welche Achse ist die Basislinie? Mit Kalibrierung (g84, Michelles Dump 25.10.: 12,8 mm, 6,6° schräg, gleiche
@@ -150,7 +164,7 @@ object Portraet {
             if (d >= 2f) plus++ else if (d <= -2f) minus++
         }
         val seite = if (plus >= minus) 1f else -1f
-        android.util.Log.i("LiCam-Tempo", "Porträt: nah = ${if (seite > 0) "+" else "−"} ($plus / $minus)")
+        android.util.Log.i("LiCam-Tempo", "Porträt: nah = ${if (seite > 0) "+" else "−"} ($plus / $minus), fern ${"%.2f".format(fern)} px")
         val rohNaehe = FloatArray(w * h) { i -> maxOf(0f, (versatz[i] - fern) * seite) }
         val gewicht = FloatArray(w * h) { i ->
             if (gradient[i] > 0.35f && stimmig[i] && (versatz[i] - fern) * seite > -1.5f) 1f else 0f

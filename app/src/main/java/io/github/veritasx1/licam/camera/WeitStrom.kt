@@ -17,7 +17,7 @@ import java.util.concurrent.Executor
 /**
  * Zweites Auge fürs Porträt (K17): die Weitwinkelkamera als eigenes Camera2-Gerät neben CameraX (Michelles Probe
  * 0.8.28: 0 + 2 laufen getrennt gleichzeitig, Zeitstempel im Mittel 9,8 ms auseinander; die logische Kamera 3 lehnt
- * jede Kombination ab). Hält die Helligkeit der letzten [tiefe] Bilder mit Zeitstempel; [naechstes] sucht das Bild,
+ * jede Kombination ab). Hält die Helligkeit der letzten [tiefe] Bilder mit Zeitstempel (auf der Systemuhr, [Uhrabgleich]); [naechstes] sucht das Bild,
  * das dem Foto am nächsten liegt.
  */
 class WeitStrom(private val context: Context, private val id: String, private val tiefe: Int = 45) {
@@ -30,6 +30,10 @@ class WeitStrom(private val context: Context, private val id: String, private va
     private var leser: ImageReader? = null
     private val bilder = ArrayDeque<Bild>()
     @Volatile var anzahl = 0
+        private set
+    private val uhr = Uhrabgleich()
+    /** Gerät getrennt oder Fehler (z. B. im Hintergrund entzogen) – dann neu starten statt alte Bilder zu liefern. */
+    @Volatile var tot = false
         private set
 
     @SuppressLint("MissingPermission")
@@ -52,8 +56,9 @@ class WeitStrom(private val context: Context, private val id: String, private va
                     buf.get(zeile, 0, minOf(p.rowStride, buf.remaining()))
                     for (c in 0 until b) y[r * b + c] = zeile[c * 2]
                 }
+                uhr.bild(im.timestamp)
                 synchronized(bilder) {
-                    bilder.addLast(Bild(y, b, h, b, im.timestamp))
+                    bilder.addLast(Bild(y, b, h, b, uhr.echt(im.timestamp)))
                     while (bilder.size > tiefe) bilder.removeFirst()
                 }
                 anzahl++
@@ -75,13 +80,13 @@ class WeitStrom(private val context: Context, private val id: String, private va
                         }))
                 }
 
-                override fun onDisconnected(cam: CameraDevice) { Log.w(TAG, "Weit $id getrennt"); cam.close(); geraet = null }
-                override fun onError(cam: CameraDevice, fehler: Int) { Log.w(TAG, "Weit $id Fehler $fehler"); cam.close(); geraet = null }
+                override fun onDisconnected(cam: CameraDevice) { Log.w(TAG, "Weit $id getrennt"); cam.close(); geraet = null; tot = true }
+                override fun onError(cam: CameraDevice, fehler: Int) { Log.w(TAG, "Weit $id Fehler $fehler"); cam.close(); geraet = null; tot = true }
             })
         }.onFailure { Log.w(TAG, "Weit $id öffnen", it) }
     }
 
-    /** Das Bild mit dem Zeitstempel am nächsten an [zeit] (Sensorzeit des Fotos, ns). */
+    /** Das Bild mit dem Zeitstempel am nächsten an [zeit] (Foto auf der Systemuhr, ns; Bilder sind schon umgerechnet). */
     fun naechstes(zeit: Long): Bild? = synchronized(bilder) { bilder.minByOrNull { kotlin.math.abs(it.zeit - zeit) } }
 
     /** CameraDevice.close() blockiert – deshalb auf dem eigenen Faden, nicht auf dem UI-Faden. */

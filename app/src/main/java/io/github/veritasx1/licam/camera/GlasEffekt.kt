@@ -92,6 +92,8 @@ class GlasProzessor : SurfaceProcessor {
      * SurfaceView zeigte das Bild erst danach – der Übergang blendete über dem leeren Sucher aus (Michelle 0.8.51).
      */
     @Volatile var neuerStromBild: (() -> Unit)? = null
+    /** Sensoruhr der Hauptkamera → Systemuhr (5fd168ac: Porträt sucht damit das passende Weitwinkelbild). */
+    val uhr = Uhrabgleich()
     private var gemeldetFuer: SurfaceTexture? = null
 
     /** Kartendrehung beim Kamerawechsel (wie am iPhone), sonst nur Unschärfe und Zoom. */
@@ -318,6 +320,7 @@ class GlasProzessor : SurfaceProcessor {
             return
         }
         st.updateTexImage()
+        uhr.bild(st.timestamp)
         st.getTransformMatrix(stMatrix)
         // erst ≈ 150 ms nach dem ersten neuen Bild ausblenden: bis dahin schwingt die Belichtung ein (Michelle 0.8.47: das
         // neue Bild kam zu hell und dunkelte sichtbar ab)

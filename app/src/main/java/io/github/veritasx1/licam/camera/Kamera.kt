@@ -1127,6 +1127,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         doppeltSteuern(p)
         // Porträt: Weitwinkel als eigenes Gerät neben CameraX (WeitStrom), sonst aus
         if (pk != null && !portraetOhneWeit) {
+            // im Hintergrund entzogen (5fd168ac) → neu öffnen
+            if (weitStrom?.tot == true) { weitStrom?.stoppen(); weitStrom = null }
             if (weitStrom == null) weitStrom = WeitStrom(context, pk.weitId).also { it.starten() }
         } else {
             weitStrom?.stoppen(); weitStrom = null
@@ -1363,9 +1365,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 val drehungBild = image.imageInfo.rotationDegrees
                 image.close()
                 // Weitwinkelbild vom selben Augenblick: Zeitstempel am nächsten am Foto
-                val zeit = image.imageInfo.timestamp
-                val wb = weitStrom?.naechstes(zeit)
-                Log.i(TEMPO, "Porträt: Weitwinkel ${wb?.let { "${(it.zeit - zeit) / 1000} µs neben dem Foto" } ?: "fehlt"}")
+                // Beide Sensoruhren auf die Systemuhr umgerechnet (5fd168ac: nach dem Fortsetzen liefen sie um die
+                // Pausendauer auseinander); mehr als 100 ms daneben = kein passendes Bild – lieber ohne Tiefe als falsch
+                val zeit = glasProzessor.uhr.echt(image.imageInfo.timestamp)
+                val kandidat = weitStrom?.naechstes(zeit)
+                val wb = kandidat?.takeIf { kotlin.math.abs(it.zeit - zeit) <= 100_000_000L }
+                Log.i(TEMPO, "Porträt: Weitwinkel ${kandidat?.let { "${(it.zeit - zeit) / 1000} µs neben dem Foto${if (wb == null) " – zu weit, verworfen" else ""}" } ?: "fehlt"} (Uhr Haupt ${if (glasProzessor.uhr.bekannt) "abgeglichen" else "roh"})")
                 val weit = wb?.y
                 val masse = intArrayOf(wb?.breite ?: 0, wb?.hoehe ?: 0, wb?.zeile ?: 0)
                 haupt.execute { rechnet++ }

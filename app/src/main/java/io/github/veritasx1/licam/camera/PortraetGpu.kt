@@ -11,8 +11,8 @@ import java.nio.ByteOrder
 
 /**
  * Unschärfe nach Tiefe für [Portraet] in voller Auflösung auf der GPU. Je Bildpunkt ein Unschärfekreis, der mit dem
- * Abstand der Nähe zum Fokus wächst ([staerke] = „Tiefe anpassen“, 0 … 1). Gesammelt wird über eine Scheibe aus 64
- * Punkten im linearen Farbraum (Michelles Recherche: Pixel 2/Wadhwa 2018, Schichten von hinten nach vorn) in zwei
+ * Abstand der Nähe zum Fokus wächst ([staerke] = „Tiefe anpassen“, 0 … 1). Gesammelt wird in halber Auflösung über eine je Bildpunkt
+ * gedrehte Scheibe aus 96 Punkten im linearen Farbraum (Michelles Recherche: Pixel 2/Wadhwa 2018, Schichten von hinten nach vorn) in zwei
  * Schichten: dahinter zählt ein Punkt nur so weit, wie sein Kreis UND der eigene reichen – so verschmiert das scharfe
  * Motiv nicht in den Hintergrund und der Hintergrund nicht über das Motiv; davor liegende Punkte (näher als der
  * eigene) legen sich mit ihrem Flächenanteil darüber – ein unscharfer Vordergrund deckt die scharfe Kante ab, statt
@@ -40,9 +40,10 @@ internal object PortraetGpu {
             if (!EGL14.eglMakeCurrent(display, flaeche, flaeche, kontext)) return null
             val maxTex = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
             if (b > maxTex || h > maxTex) return null
-            val p = programm() ?: return null
+            val p = programm(UNSCHAERFE) ?: return null
+            val pz = programm(ZUSAMMEN) ?: return null
             GLES20.glUseProgram(p)
-            val tex = IntArray(3).also { GLES20.glGenTextures(3, it, 0) }
+            val tex = IntArray(4).also { GLES20.glGenTextures(4, it, 0) }
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0])
             filter(GLES20.GL_LINEAR)
@@ -69,26 +70,45 @@ internal object PortraetGpu {
             GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, tb, th, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, t)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uTiefe"), 1)
 
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[2])
-            filter(GLES20.GL_NEAREST)
-            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, b, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
-            val fbo = IntArray(1).also { GLES20.glGenFramebuffers(1, it, 0) }[0]
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
-            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, tex[2], 0)
-            if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) return null
-
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uGroesse"), b.toFloat(), h.toFloat())
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFokus"), tiefe.fokus)
-            // größter Kreis ≈ 1,6 % der langen Kante (Blende ≈ f/2,8 am iPhone), mit „Tiefe anpassen“ 0 … 2,2 %
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uMaxR"), maxR)
             val ecken = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
                 .apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0) }
-            val ort = GLES20.glGetAttribLocation(p, "aOrt")
-            GLES20.glEnableVertexAttribArray(ort)
-            GLES20.glVertexAttribPointer(ort, 2, GLES20.GL_FLOAT, false, 0, ecken)
-            GLES20.glViewport(0, 0, b, h)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            fun flaecheZeichnen(prog: Int) {
+                val ort = GLES20.glGetAttribLocation(prog, "aOrt")
+                GLES20.glEnableVertexAttribArray(ort)
+                GLES20.glVertexAttribPointer(ort, 2, GLES20.GL_FLOAT, false, 0, ecken)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            }
+            val fbo = IntArray(2).also { GLES20.glGenFramebuffers(2, it, 0) }
+            fun ziel(einheit: Int, t: Int, zb: Int, zh: Int, rahmen: Int): Boolean {
+                GLES20.glActiveTexture(einheit)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t)
+                filter(GLES20.GL_LINEAR)
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, zb, zh, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, rahmen)
+                GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, t, 0)
+                GLES20.glViewport(0, 0, zb, zh)
+                return GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE
+            }
+
+            // 1. Unschärfe in halber Auflösung (Michelle 0.8.63: Wabenmuster aus sichtbaren Einzelscheiben, Unschärfe +
+            // JPEG 864 ms): ein Viertel der Bildpunkte, dafür 96 Punkte je Scheibe, je Bildpunkt gedreht
+            val hb = (b + 1) / 2
+            val hh = (h + 1) / 2
+            if (!ziel(GLES20.GL_TEXTURE2, tex[2], hb, hh, fbo[0])) return null
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uGroesse"), hb.toFloat(), hh.toFloat())
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFokus"), tiefe.fokus)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uMaxR"), maxR / 2f)
+            flaecheZeichnen(p)
+
+            // 2. Zusammensetzen in voller Auflösung: scharfe Stellen aus dem Original, weiche aus Schritt 1
+            if (!ziel(GLES20.GL_TEXTURE3, tex[3], b, h, fbo[1])) return null
+            GLES20.glUseProgram(pz)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(pz, "uBild"), 0)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(pz, "uWeich"), 2)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[2])
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(pz, "uGroesse"), b.toFloat(), h.toFloat())
+            flaecheZeichnen(pz)
             val puffer = ByteBuffer.allocateDirect(b * h * 4).order(ByteOrder.nativeOrder())
             GLES20.glReadPixels(0, 0, b, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, puffer)
             if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return null
@@ -104,9 +124,9 @@ internal object PortraetGpu {
         }
     }
 
-    /** Anteil am größten Kreis für einen Nähe-Abstand zum Fokus – wie smoothstep(0.06, 0.35, d) im Shader. */
+    /** Anteil am größten Kreis für einen Nähe-Abstand zum Fokus nach vorn – wie kreis() im Shader. */
     private fun radiusAnteil(d: Float): Float {
-        val t = ((d - 0.06f) / 0.29f).coerceIn(0f, 1f)
+        val t = ((d - 0.10f) / 0.45f).coerceIn(0f, 1f)
         return t * t * (3 - 2 * t)
     }
 
@@ -134,7 +154,7 @@ internal object PortraetGpu {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
     }
 
-    private fun programm(): Int? {
+    private fun programm(quelle: String): Int? {
         fun shader(art: Int, quelle: String): Int? {
             val s = GLES20.glCreateShader(art)
             GLES20.glShaderSource(s, quelle)
@@ -144,7 +164,7 @@ internal object PortraetGpu {
             return s
         }
         val e = shader(GLES20.GL_VERTEX_SHADER, "attribute vec2 aOrt; void main() { gl_Position = vec4(aOrt, 0.0, 1.0); }") ?: return null
-        val f = shader(GLES20.GL_FRAGMENT_SHADER, UNSCHAERFE) ?: return null
+        val f = shader(GLES20.GL_FRAGMENT_SHADER, quelle) ?: return null
         val p = GLES20.glCreateProgram()
         GLES20.glAttachShader(p, e)
         GLES20.glAttachShader(p, f)
@@ -153,6 +173,15 @@ internal object PortraetGpu {
         return if (ok[0] == 0) null else p
     }
 
+    // Rampe: nach hinten voll ab Nähe-Abstand 0,35, nach vorn flacher (Michelle 0.8.63: Kartonfront, nur wenig näher als
+    // die Tasse, zu weich) – wie Wadhwa r = κ·max(0, |d − d_fokus| − d∅), vorn mit größerem d∅
+    private const val KREIS = """
+        float kreis(float naehe) {
+            float d = naehe - uFokus;
+            return uMaxR * (d > 0.0 ? smoothstep(0.10, 0.55, d) : smoothstep(0.06, 0.35, -d));
+        }
+    """
+
     private const val UNSCHAERFE = """
         precision highp float;
         uniform sampler2D uBild;
@@ -160,12 +189,7 @@ internal object PortraetGpu {
         uniform vec2 uGroesse;
         uniform float uFokus;
         uniform float uMaxR;
-
-        float kreis(float naehe) {
-            // kleine Abweichungen bleiben scharf (Motiv), dann weich ansteigend
-            return uMaxR * smoothstep(0.06, 0.35, abs(naehe - uFokus));
-        }
-
+    """ + KREIS + """
         vec3 linear(vec3 c) { return c * c; }   // Näherung für Gamma 2: billig und für Bokeh ausreichend
 
         void main() {
@@ -175,39 +199,58 @@ internal object PortraetGpu {
             float r = kreis(n);
             float rVorne = t.g * uMaxR;
             vec4 mitte = texture2D(uBild, uv);
-            if (r < 0.75 && rVorne < 0.75) { gl_FragColor = mitte; return; }
+            if (r < 0.375 && rVorne < 0.375) { gl_FragColor = vec4(mitte.rgb, 0.0); return; }
             float R = max(r, rVorne);
             vec3 hinten = linear(mitte.rgb);
             float hintenW = 1.0;
             vec3 vorne = vec3(0.0);
             float vorneA = 0.0;
-            float flaeche = R * R / 64.0;
-            // Vogel-Scheibe, 64 Punkte, Goldener Winkel
-            for (int i = 1; i < 64; i++) {
+            float flaeche = R * R / 96.0;
+            // je Bildpunkt gedreht: aus dem Wabenmuster wird feines Rauschen
+            float dreh = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+            // Vogel-Scheibe, 96 Punkte, Goldener Winkel
+            for (int i = 1; i < 96; i++) {
                 float fi = float(i);
-                float rr = sqrt(fi / 64.0) * R;
-                float a = fi * 2.39996;
+                float rr = sqrt(fi / 96.0) * R;
+                float a = fi * 2.39996 + dreh;
                 vec2 q = uv + vec2(cos(a), sin(a)) * rr / uGroesse;
                 float nq = texture2D(uTiefe, q).r;
                 float rq = kreis(nq);
                 vec3 c = linear(texture2D(uBild, q).rgb);
-                if (nq > n + 0.04 && nq > uFokus + 0.06) {
+                if (nq > n + 0.04 && nq > uFokus + 0.10) {
                     // davor: Flächenanteil seines Kreises, der hier ankommt
-                    float w = smoothstep(rr - 1.5, rr + 0.5, rq) * flaeche / max(rq * rq, 1.0);
+                    float w = smoothstep(rr - 1.0, rr + 0.5, rq) * flaeche / max(rq * rq, 0.25);
                     vorne += c * w;
                     vorneA += w;
                 } else {
                     // daneben/dahinter: nur so weit, wie sein Kreis und der eigene reichen
-                    float w = smoothstep(rr - 1.5, rr + 0.5, min(rq, r));
+                    float w = smoothstep(rr - 1.0, rr + 0.5, min(rq, r));
                     float l = dot(c, vec3(0.299, 0.587, 0.114));
                     w *= 1.0 + 2.0 * max(l - 0.7, 0.0);   // Lichter (linear) etwas betonen
                     hinten += c * w;
                     hintenW += w;
                 }
             }
-            vec3 farbe = hinten / hintenW;
-            if (vorneA > 0.0) farbe = mix(farbe, vorne / vorneA, clamp(vorneA, 0.0, 1.0));
-            gl_FragColor = vec4(sqrt(farbe), 1.0);
+            hinten /= hintenW;
+            float A = clamp(vorneA, 0.0, 1.0);
+            // s: wie weit dieser Punkt selbst weich ist (in voller Auflösung 0,75 … 2,5 px)
+            float s = smoothstep(0.375, 1.25, r);
+            vec3 farbe = hinten;
+            if (vorneA > 0.0) farbe = mix(hinten, vorne / vorneA, max(A, 1.0 - s));
+            gl_FragColor = vec4(sqrt(farbe), max(s, A));
+        }
+    """
+
+    // Weich (halbe Auflösung, Alpha = Deckung) über das scharfe Original
+    private const val ZUSAMMEN = """
+        precision highp float;
+        uniform sampler2D uBild;
+        uniform sampler2D uWeich;
+        uniform vec2 uGroesse;
+        void main() {
+            vec2 uv = gl_FragCoord.xy / uGroesse;
+            vec4 w = texture2D(uWeich, uv);
+            gl_FragColor = vec4(mix(texture2D(uBild, uv).rgb, w.rgb, w.a), 1.0);
         }
     """
 }

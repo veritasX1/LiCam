@@ -235,6 +235,33 @@ private fun KameraInhalt(
         val oben = if (video) (maxHeight - rahmenHoehe) / 2
         else ((maxHeight - rahmenHoehe) / 2 - 36.dp).coerceAtLeast(if (verhaeltnis > 1.5f) 0.dp else 96.dp)
             .coerceAtMost(maxHeight - rahmenHoehe)
+        // Der Sucher in einer eigenen Box: ändert sich ein Overlay (Raster, Wasserwaage, Fokus …), platziert die Box
+        // ihre Kinder neu, und die PreviewView bekam dabei einen neuen Rahmen – ≈ 16-mal/s ungültig, die ganze Kette
+        // hinauf (Michelle 0.8.24, Stacktrace in nachweise/licam-0.8.21)
+        Box(
+            Modifier
+                .offset(y = oben)
+                .width(breite)
+                .height(rahmenHoehe)
+                .clip(RoundedCornerShape(if (verhaeltnis > 1.5f) 0.dp else 2.dp)),
+        ) {
+            // Stil live im Sucher (K11): Farbmatrix im Kamerastrom (GlasProzessor); nur ohne Glas-Effekt (TextureView)
+            // als RenderEffect auf der Vorschau
+            val stilMatrix = remember(kamera.stil, kamera.stilTon, kamera.stilFarbe, kamera.stilPalette) {
+                if (kamera.stil.neutral(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)) null
+                else kamera.stil.matrix(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)
+            }
+            androidx.compose.runtime.SideEffect { kamera.glasProzessor.setzeStil(stilMatrix?.array) }
+            val stilEffekt = remember(stilMatrix) {
+                stilMatrix?.takeIf { !io.github.veritasx1.licam.camera.Messschalter.glaseffekt }?.let {
+                    android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(it)).asComposeRenderEffect()
+                }
+            }
+            AndroidView(
+                { ctx -> Sucherrahmen(ctx).apply { (kamera.vorschau.parent as? android.view.ViewGroup)?.removeView(kamera.vorschau); addView(kamera.vorschau) } },
+                Modifier.fillMaxSize().graphicsLayer { renderEffect = stilEffekt },
+            )
+        }
         Box(
             Modifier
                 .offset(y = oben)
@@ -301,22 +328,6 @@ private fun KameraInhalt(
                     }
                 },
         ) {
-            // Stil live im Sucher (K11): Farbmatrix im Kamerastrom (GlasProzessor); nur ohne Glas-Effekt (TextureView)
-            // als RenderEffect auf der Vorschau
-            val stilMatrix = remember(kamera.stil, kamera.stilTon, kamera.stilFarbe, kamera.stilPalette) {
-                if (kamera.stil.neutral(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)) null
-                else kamera.stil.matrix(kamera.stilTon, kamera.stilFarbe, kamera.stilPalette)
-            }
-            androidx.compose.runtime.SideEffect { kamera.glasProzessor.setzeStil(stilMatrix?.array) }
-            val stilEffekt = remember(stilMatrix) {
-                stilMatrix?.takeIf { !io.github.veritasx1.licam.camera.Messschalter.glaseffekt }?.let {
-                    android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(it)).asComposeRenderEffect()
-                }
-            }
-            AndroidView(
-                { ctx -> Sucherrahmen(ctx).apply { (kamera.vorschau.parent as? android.view.ViewGroup)?.removeView(kamera.vorschau); addView(kamera.vorschau) } },
-                Modifier.fillMaxSize().graphicsLayer { renderEffect = stilEffekt },
-            )
             if (einstellungen.raster) Raster()
             if (einstellungen.wasserwaage) Wasserwaage()
             z.fokus?.let { Fokusrahmen(it, z.fokusZeit, kamera, onAus = { if (!kamera.gesperrt) z.fokus = null }) }

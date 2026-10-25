@@ -151,6 +151,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     private var portraetKamera: PortraetKamera? = null
     /** Letztes Weitwinkelbild (nur Helligkeit), vom Analysestrom laufend ersetzt. */
     @Volatile private var weitBild: ByteArray? = null
+    /** Rückfall, wenn die logische Kamera mit Weitwinkelstrom keine Fotos liefert. */
+    private var portraetOhneWeit = false
     @Volatile private var weitMasse = IntArray(3)   // Breite, Höhe, Zeilenlänge
     /** Fokuspunkt als Anteil im Sucher (für die Schärfeebene des Porträts). */
     private var fokusAnteil = 0.5f to 0.5f
@@ -334,6 +336,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
 
     /** Foto mit Auslöser, Lautstärketaste oder Timer. */
     fun foto(fertig: (Uri?) -> Unit = {}) {
+        Log.i(TEMPO, "Auslöser: $modus, Foto ${foto != null}, Reihe $mehrbildFertig, Porträt ${portraetKamera != null}")
         val capture = foto ?: return
         if (modus == Modus.PORTRAET && portraetKamera != null && mehrbildFertig < 0) { portraetFoto(capture); return }
         // f0faeb77 (Michelle: „3 Tipps → 2 Fotos“): läuft noch eine Reihe, wird der Tipp vorgemerkt statt verworfen
@@ -845,7 +848,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             if (modus == Modus.ZEITLUPE && zeitlupeFps >= 60) setTargetFrameRate(android.util.Range(zeitlupeFps, zeitlupeFps))
             else if (modus == Modus.VIDEO && !mitVideo && videoFps == 60) setTargetFrameRate(android.util.Range(60, 60))
         }.build()
-        val analyse = if (pk != null) {
+        val analyse = if (pk != null && !portraetOhneWeit) {
             // Weitwinkel als zweites Auge: physische Kamera, YUV (physische Ströme können oft kein JPEG), nur Helligkeit
             weitBild = null
             val b = ImageAnalysis.Builder()
@@ -1055,8 +1058,21 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
         val (fx, fy) = fokusAnteil
         val staerke = portraetStaerke
+        Log.i(TEMPO, "Porträt: takePicture, Weitbild ${weitBild != null} ${weitMasse.joinToString("×")}")
+        // Wächter (Michelle 0.8.24: im Porträt kam auf den Tipp gar nichts): ohne Antwort binnen 6 s ohne Weitwinkel neu
+        var beantwortet = false
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (!beantwortet) {
+                Log.w(TEMPO, "Porträt: keine Antwort auf takePicture nach 6 s – binde ohne Weitwinkelstrom")
+                portraetOhneWeit = true
+                fehler = context.getString(io.github.veritasx1.licam.R.string.portrait_failed)
+                binden()
+            }
+        }, 6000)
         capture.takePicture(arbeiter, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: androidx.camera.core.ImageProxy) {
+                beantwortet = true
+                Log.i(TEMPO, "Porträt: Bild da ${image.width}×${image.height}")
                 val puffer = image.planes[0].buffer
                 val jpeg = ByteArray(puffer.remaining()).also { puffer.get(it) }
                 val drehungBild = image.imageInfo.rotationDegrees
@@ -1107,7 +1123,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             }
 
             override fun onError(e: ImageCaptureException) {
-                Log.w(TAG, "Porträt-Aufnahme", e)
+                beantwortet = true
+                Log.w(TEMPO, "Porträt-Aufnahme: Fehler", e)
                 haupt.execute { fehler = e.message }
             }
         })

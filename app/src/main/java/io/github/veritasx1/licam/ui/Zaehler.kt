@@ -69,6 +69,19 @@ class Sucherrahmen(context: android.content.Context) : android.widget.FrameLayou
         Zaehler.zaehle("I:Sucherrahmen")
         super.invalidate()
     }
+
+    private var zuletztLayout = 0L
+
+    /** Wer verlangt ein neues Layout des Suchers? (Kind → Eltern, alle 5 s ein Stacktrace) */
+    override fun requestLayout() {
+        Zaehler.zaehle("L:Sucherrahmen")
+        val jetzt = android.os.SystemClock.uptimeMillis()
+        if (jetzt - zuletztLayout > 5000 && isAttachedToWindow) {
+            zuletztLayout = jetzt
+            Log.i("LiCam-Neu", "requestLayout", Throwable("Aufrufer"))
+        }
+        super.requestLayout()
+    }
 }
 
 /** Zählt jedes Neuzusammensetzen der umgebenden Composable. */

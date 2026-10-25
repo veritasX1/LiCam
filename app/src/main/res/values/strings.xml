@@ -112,4 +112,11 @@
     <string name="settings_macro_footer">Steuerung für den automatischen Wechsel zur Ultraweitwinkelkamera zum Aufnehmen von Makrofotos und -videos einblenden.</string>
     <string name="macro_on">Makro ein</string>
     <string name="macro_off">Makro aus</string>
+    <string name="settings_portrait">Porträt</string>
+    <string name="settings_ki_depth">KI-Tiefe (Beta)</string>
+    <string name="settings_ki_model">Modell</string>
+    <string name="settings_ki_load">Modell aus Dateien laden …</string>
+    <string name="settings_ki_loading">Modell wird geprüft …</string>
+    <string name="settings_ki_remove">Modell entfernen</string>
+    <string name="settings_ki_footer">Optional. Trennt Personen und Dinge in Porträts sauberer vom Hintergrund. Wähle beide Dateien eines ncnn-Tiefenmodells (.param und .bin, Größe im Namen, z. B. da2s_364), etwa Depth Anything V2 Small (Apache-2.0). Das Modell rechnet nur auf diesem Gerät; Fotos werden nie hochgeladen, LiCam hat keinen Internetzugriff.</string>
 </resources>

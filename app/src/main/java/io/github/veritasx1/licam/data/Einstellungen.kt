@@ -54,6 +54,8 @@ class Einstellungen(context: Context) {
     var hdrBehalten by pref("hdr_behalten", true)
     var doppeltBehalten by pref("doppelt_behalten", true)
     var makroBehalten by pref("makro_behalten", true)
+    /** Optionale KI-Tiefe fürs Porträt (9a5a9c6a), ab Werk aus; wirkt nur mit einem selbst geladenen Modell. */
+    var kiTiefe by pref("ki_tiefe", false)
     var qrScannen by pref("qr_scannen", true)
     /** Makrosteuerung (K13): Blume im Sucher, wenn LiCam nah dran aufs Ultraweitwinkel wechselt; ab Werk an wie iOS. */
     var makroSteuerung by pref("makro_steuerung", true)

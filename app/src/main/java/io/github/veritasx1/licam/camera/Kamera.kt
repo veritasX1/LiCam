@@ -1526,8 +1526,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                     val vollbild = java.util.concurrent.CompletableFuture.supplyAsync {
                         if (weit == null) null else runCatching { android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }.getOrNull()
                     }
+                    // optionale KI-Tiefe parallel zur Stereorechnung (eigener Faden, ncnn auf den großen Kernen)
+                    val kiTiefe = if (weit != null && einstellungen.kiTiefe && KiTiefe.vorhanden(context)) java.util.concurrent.CompletableFuture.supplyAsync {
+                        runCatching { KiTiefe.schaetzen(context, jpeg, drehungBild) }.onFailure { Log.w(TAG, "KI-Tiefe", it) }.getOrNull()
+                    } else null
                     val tiefe = if (weit == null) null else runCatching {
-                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6])
+                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6], ki = kiTiefe?.get())
                     }.onFailure { Log.w(TAG, "Porträt-Tiefe", it) }.getOrNull()
                     val t1 = android.os.SystemClock.elapsedRealtime()
                     var fertig: ByteArray = jpeg

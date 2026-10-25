@@ -15,8 +15,8 @@ android {
         // LiUI/LiMaterial (Glas, Fensterunschärfe) brauchen Android 12
         minSdk = 31
         targetSdk = 35
-        versionCode = 100
-        versionName = "0.8.80"
+        versionCode = 101
+        versionName = "0.8.81"
     }
 
     buildTypes {
@@ -42,6 +42,19 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    // Optionale KI-Tiefe (ncnn, ki.cpp); nur 64-Bit-ARM und x86_64 (Emulator)
+    ndkVersion = "28.2.13676358"
+    defaultConfig {
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.31.6"
+        }
     }
 
     packaging {

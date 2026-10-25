@@ -44,6 +44,7 @@ object Portraet {
     fun tiefe(
         haupt: ByteArray, weit: ByteArray, weitBreite: Int, weitHoehe: Int, weitZeile: Int, g: Geometrie, fokusX: Float, fokusY: Float,
         ox: Int = 0, oy: Int = 0, vollBreite: Int = weitBreite, vollHoehe: Int = weitHoehe,
+        ki: Triple<FloatArray, Int, Int>? = null,
     ): Tiefe? {
         // Hauptbild klein entpacken (8–16-fach), dann auf die Kartenbreite
         val grenzen = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -241,9 +242,13 @@ object Portraet {
             }
         }
         android.util.Log.i("LiCam-Tempo", "Porträt: nah = ${if (seite > 0) "+" else "−"} ($plus / $minus), fern ${"%.2f".format(fern)} px")
+        // Optionale KI-Tiefe ([KiTiefe], Olaf 25.10. Weg 2): relative Disparität mit sauberen Kanten, aber unbekanntem
+        // Maßstab. Robust an die verlässlichen Stereo-Versätze angepasst (versatz ≈ s·ki + t), gilt sie dann überall –
+        // Kopf und Schrank in 70 cm / 1–2 m liegen in der Stereo-Karte nur ≈ 0,8 px auseinander (Michelle, Personentest)
+        val mitKi = ki != null && kiAnpassen(ki, versatz, w, h, BooleanArray(w * h) { stimmig[it] && gradient[it] > 0.35f }, seite)
         val rohNaehe = FloatArray(w * h) { i -> maxOf(0f, (versatz[i] - fern) * seite) }
         val gewicht = FloatArray(w * h) { i ->
-            if (gradient[i] > 0.35f && stimmig[i] && (versatz[i] - fern) * seite > -1.5f) 1f else 0f
+            if (mitKi || gradient[i] > 0.35f && stimmig[i] && (versatz[i] - fern) * seite > -1.5f) 1f else 0f
         }
         // Auffüllen per normierter Faltung mit wachsendem Radius, geführt von der Helligkeit des Hauptbilds: Wert =
         // Σ(Nähe · Gewicht · Ähnlichkeit) / Σ(Gewicht · Ähnlichkeit). Nur ähnlich helle Nachbarn füllen – die weiße Tasse
@@ -534,6 +539,38 @@ object Portraet {
             }
         }
         return DoubleArray(n) { m[it][n] / m[it][it] }
+    }
+
+    /**
+     * Passt die KI-Karte ([ki]: Werte, Breite, Höhe in Sensorlage) per kleinster Quadrate an die Stereo-Versätze an den
+     * Stellen [verlaesslich] an, schließt Ausreißer schrittweise aus (3 → 1,5 → 1 px) und schreibt s·ki + t nach
+     * [versatz]. Nur wenn genug Punkte bleiben und die KI zur richtigen Seite zeigt (nah = groß); sonst unverändert.
+     */
+    internal fun kiAnpassen(ki: Triple<FloatArray, Int, Int>, versatz: FloatArray, w: Int, h: Int, verlaesslich: BooleanArray, seite: Float): Boolean {
+        val (werte, kw, kh) = ki
+        val k = FloatArray(w * h) { i ->
+            val fx = ((i % w + 0.5f) / w * kw - 0.5f).coerceIn(0f, kw - 1.001f)
+            val fy = ((i / w + 0.5f) / h * kh - 0.5f).coerceIn(0f, kh - 1.001f)
+            val ix = fx.toInt(); val iy = fy.toInt(); val ax = fx - ix; val ay = fy - iy
+            val o = iy * kw + ix
+            (werte[o] * (1 - ax) + werte[o + 1] * ax) * (1 - ay) + (werte[o + kw] * (1 - ax) + werte[o + kw + 1] * ax) * ay
+        }
+        val dabei = verlaesslich.copyOf()
+        var sA = 0.0; var tA = 0.0
+        for (grenze in floatArrayOf(Float.MAX_VALUE, 3f, 1.5f, 1f)) {
+            if (grenze < Float.MAX_VALUE) for (i in 0 until w * h) if (verlaesslich[i]) dabei[i] = abs(versatz[i] - (sA * k[i] + tA)) <= grenze
+            var n = 0.0; var sx = 0.0; var sy = 0.0; var sxx = 0.0; var sxy = 0.0
+            for (i in 0 until w * h) if (dabei[i]) { val x = k[i].toDouble(); val y = versatz[i].toDouble(); n++; sx += x; sy += y; sxx += x * x; sxy += x * y }
+            val nenner = n * sxx - sx * sx
+            if (n < w * h / 50 || abs(nenner) < 1e-9) { android.util.Log.i("LiCam-Tempo", "KI-Tiefe: zu wenig Stereopunkte (${n.toInt()})"); return false }
+            sA = (n * sxy - sx * sy) / nenner
+            tA = (sy - sA * sx) / n
+        }
+        val genutzt = dabei.count { it }
+        android.util.Log.i("LiCam-Tempo", "KI-Tiefe angepasst: s ${"%.4f".format(sA)}, t ${"%.2f".format(tA)} aus $genutzt von ${verlaesslich.count { it }} Punkten")
+        if (sA * seite <= 0) { android.util.Log.i("LiCam-Tempo", "KI-Tiefe verworfen: falsche Richtung"); return false }
+        for (i in 0 until w * h) versatz[i] = (sA * k[i] + tA).toFloat()
+        return true
     }
 
     @Volatile private var vorgewaermt = false

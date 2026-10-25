@@ -7,3 +7,6 @@ keystore.properties
 .idea/
 # Platzhalter-Auslöserton (sfxengine, Lizenz erlaubt keine Weitergabe als Einzeldatei): nur lokal, nur Debug
 app/src/debug/res/raw/ausloeser_platzhalter.wav
+# ncnn-Fertigpaket (Tencent/ncnn 20260526, BSD-3) liegt nur lokal, ≈ 30 MB
+app/src/main/cpp/ncnn/
+app/.cxx/

@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +115,7 @@ fun EinstellungenSchirm(einstellungen: Einstellungen, zurueck: () -> Unit, ortEr
             Gruppe(null, stringResource(R.string.settings_macro_footer), dunkel) {
                 SchalterZeile(stringResource(R.string.settings_macro), einstellungen.makroSteuerung, dunkel) { einstellungen.makroSteuerung = it }
             }
+            KiGruppe(einstellungen, dunkel)
             Gruppe(null, stringResource(R.string.settings_location_footer), dunkel) {
                 SchalterZeile(stringResource(R.string.settings_location), einstellungen.ortsangabe, dunkel) {
                     einstellungen.ortsangabe = it
@@ -120,6 +123,50 @@ fun EinstellungenSchirm(einstellungen: Einstellungen, zurueck: () -> Unit, ortEr
                 }
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/**
+ * Porträt › KI-Tiefe (9a5a9c6a, Olaf 25.10.): ab Werk aus; das Modell (ncnn-Paar .param + .bin) wählt der Nutzer selbst
+ * aus seinen Dateien, LiCam lädt nichts aus dem Netz. Kopieren und Probeladen laufen auf einem eigenen Faden.
+ */
+@Composable
+private fun KiGruppe(einstellungen: Einstellungen, dunkel: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var beschreibung by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(io.github.veritasx1.licam.camera.KiTiefe.beschreibung(context)) }
+    var meldung by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var laedt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val waehlen = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        laedt = true
+        kotlin.concurrent.thread(name = "LiCam-Modell") {
+            val fehler = io.github.veritasx1.licam.camera.KiTiefe.uebernehmen(context, uris)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                laedt = false
+                meldung = fehler
+                beschreibung = io.github.veritasx1.licam.camera.KiTiefe.beschreibung(context)
+                if (fehler == null) einstellungen.kiTiefe = true
+            }
+        }
+    }
+    val fuss = listOfNotNull(meldung, stringResource(R.string.settings_ki_footer)).joinToString("\n\n")
+    Gruppe(stringResource(R.string.settings_portrait), fuss, dunkel) {
+        if (beschreibung != null) {
+            SchalterZeile(stringResource(R.string.settings_ki_depth), einstellungen.kiTiefe, dunkel) { einstellungen.kiTiefe = it }
+            Trenner(dunkel)
+            Zeile(stringResource(R.string.settings_ki_model), dunkel, wert = beschreibung)
+            Trenner(dunkel)
+            Zeile(stringResource(R.string.settings_ki_remove), dunkel) {
+                io.github.veritasx1.licam.camera.KiTiefe.entfernen(context)
+                einstellungen.kiTiefe = false
+                beschreibung = null
+                meldung = null
+            }
+        } else {
+            Zeile(stringResource(if (laedt) R.string.settings_ki_loading else R.string.settings_ki_load), dunkel) {
+                if (!laedt) waehlen.launch(arrayOf("*/*"))
+            }
         }
     }
 }

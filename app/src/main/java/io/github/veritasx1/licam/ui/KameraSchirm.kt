@@ -1084,14 +1084,18 @@ private fun Wasserwaage() {
                 // flach: Schwerkraft fast ganz auf z (mit Abstand gegen Springen um 70°/60°)
                 val zAnteil = abs(zz) / g
                 flach = if (flach) zAnteil > 0.87f else zAnteil > 0.94f
+                // Nur ab 0,5° Änderung schreiben (Michelle 0.8.34: jedes Sensorereignis schrieb zwei Zustände, 15-mal/s,
+                // und ließ den Sucher-Teilbaum neu anordnen – 55 % Ruckler in Ruhe)
                 if (flach) {
-                    neigung = Offset(
+                    val n = Offset(
                         Math.toDegrees(kotlin.math.asin((x / g).toDouble())).toFloat(),
                         Math.toDegrees(kotlin.math.asin((y / g).toDouble())).toFloat(),
                     )
+                    if ((n - neigung).getDistance() >= 0.5f) neigung = n
                     return
                 }
                 val r = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
+                if (abs(r - roh) < 0.5f) return
                 roh = r
                 winkel = if (abs(r) > 45f && abs(r) < 135f) r - 90f * kotlin.math.sign(r) else if (abs(r) >= 135f) r - 180f * kotlin.math.sign(r) else r
             }
@@ -1100,10 +1104,11 @@ private fun Wasserwaage() {
         sensor?.let { sm.registerListener(hoerer, it, SensorManager.SENSOR_DELAY_UI) }
         onDispose { sm?.unregisterListener(hoerer) }
     }
+    // Gelesen wird nur in der Zeichenphase (Canvas, graphicsLayer-Lambda): eine Änderung zeichnet nur diese Ebene neu
     if (flach) {
-        val gerade = neigung.getDistance() < 1f
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Canvas(Modifier.size(120.dp)) {
+                val gerade = neigung.getDistance() < 1f
                 val mitte = Offset(size.width / 2, size.height / 2)
                 val arm = 9.dp.toPx()
                 val strich = 1.5.dp.toPx()
@@ -1127,11 +1132,11 @@ private fun Wasserwaage() {
         }
         return
     }
-    val gerade = abs(winkel) < 1f
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         // 785cf80c (Olaf: „die wasserwaage bleibt im portrait modus“): die Linie folgt dem Horizont, im Querformat also
         // längs des Bildschirms; gerade rastet sie auf die Geräteachse ein
-        Canvas(Modifier.width(140.dp).height(2.dp).rotate(if (gerade) roh - winkel else roh)) {
+        Canvas(Modifier.width(140.dp).height(2.dp).graphicsLayer { rotationZ = if (abs(winkel) < 1f) roh - winkel else roh }) {
+            val gerade = abs(winkel) < 1f
             val c = if (gerade) KameraGelb else Color.White
             if (gerade) {
                 drawLine(c, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.5.dp.toPx())

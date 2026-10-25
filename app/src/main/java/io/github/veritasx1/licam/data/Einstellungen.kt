@@ -45,8 +45,14 @@ class Einstellungen(context: Context) {
     /** Räumliche Szene für Fotos mit Tiefe (33ba2718), ab Werk an. */
     var raeumlich by pref("raeumlich", true)
     var frontSpiegeln by pref("front_spiegeln", true)
-    var modusBehalten by pref("modus_behalten", false)
-    var belichtungBehalten by pref("belichtung_behalten", false)
+    // Einstellungen beibehalten wie am iPhone, ab Werk an, je Bereich abschaltbar (Olaf 25.10.: „einstellungen sollen
+    // erhalten bleiben aber das soll der benutzer in den einstellungen abschalten können“)
+    var modusBehalten by pref("modus_behalten", true)
+    var belichtungBehalten by pref("belichtung_behalten", true)
+    var stileBehalten by pref("stile_behalten", true)
+    var formatBehalten by pref("format_behalten", true)
+    var hdrBehalten by pref("hdr_behalten", true)
+    var doppeltBehalten by pref("doppelt_behalten", true)
     var qrScannen by pref("qr_scannen", true)
     var lauterFuerSerie by pref("lauter_serie", false)
     var ortsangabe by pref("ortsangabe", false)
@@ -76,6 +82,15 @@ class Einstellungen(context: Context) {
         leisten.value = leisten.value + (modus to werkzeuge)
         prefs.edit().putString("leiste_${modus.name}", werkzeuge.joinToString(",") { it.name }).apply()
     }
+
+    // Werkzeug-Zustände der Kamera über einen Neustart hinweg (Olaf über Michelle 25.10.: „ja, einstellungen sollen
+    // erhalten bleiben“) – HDR, Nacht, Doppelt, Blitz, Format, Stil
+    fun wahr(key: String, werk: Boolean) = prefs.getBoolean(key, werk)
+    fun setzeWahr(key: String, wert: Boolean) = prefs.edit().putBoolean(key, wert).apply()
+    fun zahl(key: String, werk: Float) = prefs.getFloat(key, werk)
+    fun setzeZahl(key: String, wert: Float) = prefs.edit().putFloat(key, wert).apply()
+    fun text(key: String): String? = prefs.getString(key, null)
+    fun setzeText(key: String, wert: String) = prefs.edit().putString(key, wert).apply()
 
     /** Ein Wahrheitswert als Compose-State, der sich selbst speichert. */
     private fun pref(key: String, werk: Boolean) = object : kotlin.properties.ReadWriteProperty<Any?, Boolean> {

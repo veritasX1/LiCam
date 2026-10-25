@@ -76,8 +76,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         private set
     var doppelt: Boolean
         get() = doppeltZustand
-        set(v) { if (v != doppeltZustand && !nimmtAuf) { doppeltZustand = v; binden() } }
-    private var doppeltZustand by mutableStateOf(false)
+        set(v) { if (v != doppeltZustand && !nimmtAuf) { doppeltZustand = v; einstellungen.setzeWahr("doppelt", v); binden() } }
+    private var doppeltZustand by mutableStateOf(einstellungen.doppeltBehalten && einstellungen.wahr("doppelt", false))
     private val doppeltAktiv get() = doppeltZustand && modus == Modus.VIDEO && !front && frontId != null
     private var frontId: String? = null
     private var frontLage = 270
@@ -87,9 +87,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         private set
     var front by mutableStateOf(false)
         private set
-    var blitz by mutableStateOf(Blitz.AUTO)
+    // Blitz und Format bleiben über einen Neustart (Olaf: „einstellungen sollen erhalten bleiben“)
+    var blitz by mutableStateOf(runCatching { Blitz.valueOf((if (einstellungen.formatBehalten) einstellungen.text("blitz") else null) ?: "") }.getOrDefault(Blitz.AUTO))
         private set
-    var format by mutableStateOf(Format.VIER_DREI)
+    var format by mutableStateOf(runCatching { Format.valueOf((if (einstellungen.formatBehalten) einstellungen.text("format") else null) ?: "") }.getOrDefault(Format.VIER_DREI))
         private set
     var hatBlitz by mutableStateOf(false)
         private set
@@ -140,13 +141,16 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** HDR (ab Werk aus); seit HDR+ (f0faeb77) aus dem Bildpuffer, deshalb bindet ein Wechsel die Kamera neu. */
     var hdr: Boolean
         get() = hdrZustand
-        set(v) { if (v != hdrZustand) { hdrZustand = v; binden() } }
-    private var hdrZustand by mutableStateOf(false)
+        set(v) { if (v != hdrZustand) { hdrZustand = v; einstellungen.setzeWahr("hdr", v); binden() } }
+    private var hdrZustand by mutableStateOf(einstellungen.hdrBehalten && einstellungen.wahr("hdr", false))
     /** HDR+ läuft: Sucher und YUV-Puffer statt ImageCapture (die Reihe gibt es per Messschalter hdrreihe). */
     private val hdrPlusAktiv get() = hdrZustand && modus == Modus.FOTO && !Messschalter.hdrReihe && !mitVideo
     private val hdrPuffer = HdrPuffer(4)
     /** Nachtmodus automatisch bei wenig Licht (iOS: „schaltet sich automatisch ein“), abschaltbar per Mond. */
-    var nachtAuto by mutableStateOf(true)
+    var nachtAuto: Boolean
+        get() = nachtAutoZustand
+        set(v) { nachtAutoZustand = v; einstellungen.setzeWahr("nacht_auto", v) }
+    private var nachtAutoZustand by mutableStateOf(!einstellungen.hdrBehalten || einstellungen.wahr("nacht_auto", true))
     /** Die Oberfläche misst die Helligkeit des Suchers und meldet, ob es dunkel ist. */
     var dunkel by mutableStateOf(false)
     val nachtAktiv get() = modus == Modus.FOTO && nachtAuto && dunkel && !front
@@ -161,11 +165,23 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     var rechnet by mutableIntStateOf(0)
         private set
 
-    /** Fotografischer Stil (K11): gilt bis zur Änderung oder bis die App geschlossen wird (H-Stile). */
-    var stil by mutableStateOf(io.github.veritasx1.licam.data.Stil.STANDARD)
-    var stilTon by mutableFloatStateOf(0f)
-    var stilFarbe by mutableFloatStateOf(0f)
-    var stilPalette by mutableFloatStateOf(1f)
+    /** Fotografischer Stil (K11): bleibt wie am iPhone erhalten, auch über einen Neustart (Olaf 25.10.). */
+    var stil: io.github.veritasx1.licam.data.Stil
+        get() = stilZustand
+        set(v) { stilZustand = v; einstellungen.setzeText("stil", v.name) }
+    private var stilZustand by mutableStateOf(runCatching { io.github.veritasx1.licam.data.Stil.valueOf((if (einstellungen.stileBehalten) einstellungen.text("stil") else null) ?: "") }.getOrDefault(io.github.veritasx1.licam.data.Stil.STANDARD))
+    var stilTon: Float
+        get() = stilTonZustand
+        set(v) { stilTonZustand = v; einstellungen.setzeZahl("stil_ton", v) }
+    private var stilTonZustand by mutableFloatStateOf(if (einstellungen.stileBehalten) einstellungen.zahl("stil_ton", 0f) else 0f)
+    var stilFarbe: Float
+        get() = stilFarbeZustand
+        set(v) { stilFarbeZustand = v; einstellungen.setzeZahl("stil_farbe", v) }
+    private var stilFarbeZustand by mutableFloatStateOf(if (einstellungen.stileBehalten) einstellungen.zahl("stil_farbe", 0f) else 0f)
+    var stilPalette: Float
+        get() = stilPaletteZustand
+        set(v) { stilPaletteZustand = v; einstellungen.setzeZahl("stil_palette", v) }
+    private var stilPaletteZustand by mutableFloatStateOf(if (einstellungen.stileBehalten) einstellungen.zahl("stil_palette", 1f) else 1f)
     private var ultraweitGesucht = false
 
     /** K17: logische Rückkamera aus Haupt- und Weitwinkel (Kamera 3 am g84) mit den physischen Ids und der Geometrie. */
@@ -304,6 +320,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
 
     fun setzeBlitz(neu: Blitz) {
         blitz = neu
+        einstellungen.setzeText("blitz", neu.name)
         foto?.flashMode = blitzModus()
         // Video: „Blitz“ ist Dauerlicht (wie iOS im Videomodus)
         camera?.cameraControl?.enableTorch(modus.video && neu == Blitz.EIN)
@@ -320,6 +337,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun setzeFormat(neu: Format) {
         if (neu == format) return
         format = neu
+        einstellungen.setzeText("format", neu.name)
         binden()
     }
 

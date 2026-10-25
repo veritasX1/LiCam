@@ -89,6 +89,14 @@ fun EinstellungenSchirm(einstellungen: Einstellungen, zurueck: () -> Unit, ortEr
                 SchalterZeile(stringResource(R.string.settings_preserve_exposure), einstellungen.belichtungBehalten, dunkel) {
                     einstellungen.belichtungBehalten = it
                 }
+                Trenner(dunkel)
+                SchalterZeile(stringResource(R.string.settings_preserve_styles), einstellungen.stileBehalten, dunkel) { einstellungen.stileBehalten = it }
+                Trenner(dunkel)
+                SchalterZeile(stringResource(R.string.settings_preserve_format), einstellungen.formatBehalten, dunkel) { einstellungen.formatBehalten = it }
+                Trenner(dunkel)
+                SchalterZeile(stringResource(R.string.settings_preserve_hdr), einstellungen.hdrBehalten, dunkel) { einstellungen.hdrBehalten = it }
+                Trenner(dunkel)
+                SchalterZeile(stringResource(R.string.settings_preserve_dual), einstellungen.doppeltBehalten, dunkel) { einstellungen.doppeltBehalten = it }
             }
             Gruppe(null, null, dunkel) {
                 SchalterZeile(stringResource(R.string.settings_scan), einstellungen.qrScannen, dunkel) {

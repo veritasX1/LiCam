@@ -67,8 +67,12 @@
     <string name="settings_mirror">Frontkamera spiegeln</string>
     <string name="settings_preserve">Einstellungen beibehalten</string>
     <string name="settings_preserve_mode">Kameramodus</string>
-    <string name="settings_preserve_mode_footer">Den zuletzt verwendeten Modus (z. B. „Video“) behalten, statt jedes Mal mit „Foto“ zu starten.</string>
+    <string name="settings_preserve_mode_footer">Was eingeschaltet ist, bleibt beim nächsten Öffnen wie zuletzt eingestellt; sonst startet der Bereich mit der Vorgabe.</string>
     <string name="settings_preserve_exposure">Belichtungsanpassung</string>
+    <string name="settings_preserve_styles">Fotografische Stile</string>
+    <string name="settings_preserve_format">Format und Blitz</string>
+    <string name="settings_preserve_hdr">HDR und Nachtmodus</string>
+    <string name="settings_preserve_dual">Doppelaufnahme</string>
     <string name="settings_preserve_exposure_footer">Die Belichtung bleibt beim nächsten Öffnen wie zuletzt eingestellt.</string>
     <string name="settings_scan">QR-Codes scannen</string>
     <string name="settings_volume">„Lauter“ für Serie verwenden</string>

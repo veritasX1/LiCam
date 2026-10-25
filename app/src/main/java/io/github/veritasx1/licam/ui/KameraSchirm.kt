@@ -120,7 +120,14 @@ private val weiss = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight 
 private class Zustand {
     var fokus by mutableStateOf<Offset?>(null)
     var fokusZeit by mutableIntStateOf(0)
-    var menue by mutableStateOf(false)
+    private val menueZustand = mutableStateOf(false)
+    // Spur für Michelles Nebenbefund 0.8.62 (nach Neuinstallation ist beim ersten Start das Menü offen): wer öffnet es?
+    var menue: Boolean
+        get() = menueZustand.value
+        set(v) {
+            if (v && !menueZustand.value) android.util.Log.i("LiCam-Menue", "Menü geöffnet", Throwable("Herkunft"))
+            menueZustand.value = v
+        }
     var timer by mutableIntStateOf(0)
     var countdown by mutableIntStateOf(0)
     var quickTake by mutableStateOf(false)

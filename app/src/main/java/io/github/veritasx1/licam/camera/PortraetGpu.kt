@@ -11,7 +11,7 @@ import java.nio.ByteOrder
 
 /**
  * Unschärfe nach Tiefe für [Portraet] in voller Auflösung auf der GPU. Je Bildpunkt ein Unschärfekreis, der mit dem
- * Abstand der Nähe zum Fokus wächst ([staerke] = „Tiefe anpassen“, 0 … 1). Gesammelt wird über eine Scheibe aus 48
+ * Abstand der Nähe zum Fokus wächst ([staerke] = „Tiefe anpassen“, 0 … 1). Gesammelt wird über eine Scheibe aus 64
  * Punkten im linearen Farbraum (Michelles Recherche: Pixel 2/Wadhwa 2018, Schichten von hinten nach vorn) in zwei
  * Schichten: dahinter zählt ein Punkt nur so weit, wie sein Kreis UND der eigene reichen – so verschmiert das scharfe
  * Motiv nicht in den Hintergrund und der Hintergrund nicht über das Motiv; davor liegende Punkte (näher als der
@@ -52,7 +52,8 @@ internal object PortraetGpu {
             // hier hereinreichen kann) – bestimmt, ob ein scharfer Punkt trotzdem sammeln muss
             val tb = tiefe.breite
             val th = tiefe.hoehe
-            val maxR = maxOf(b, h) * (0.004f + 0.018f * staerke.coerceIn(0f, 1f))
+            // Michelle 0.8.62: „eher schwach, verkleinert wirkt das Regal fast scharf“ → größter Kreis bei 0,6 ≈ 2,4 % (vorher 1,5 %)
+            val maxR = maxOf(b, h) * (0.006f + 0.03f * staerke.coerceIn(0f, 1f))
             val vorne = FloatArray(tb * th) { i -> radiusAnteil(tiefe.naehe[i] - tiefe.fokus) }
             val weite = (maxR * tb / b).toInt() + 1
             val vorneMax = maxFilter(vorne, tb, th, weite)
@@ -103,9 +104,9 @@ internal object PortraetGpu {
         }
     }
 
-    /** Anteil am größten Kreis für einen Nähe-Abstand zum Fokus – wie smoothstep(0.06, 0.45, d) im Shader. */
+    /** Anteil am größten Kreis für einen Nähe-Abstand zum Fokus – wie smoothstep(0.06, 0.35, d) im Shader. */
     private fun radiusAnteil(d: Float): Float {
-        val t = ((d - 0.06f) / 0.39f).coerceIn(0f, 1f)
+        val t = ((d - 0.06f) / 0.29f).coerceIn(0f, 1f)
         return t * t * (3 - 2 * t)
     }
 
@@ -162,7 +163,7 @@ internal object PortraetGpu {
 
         float kreis(float naehe) {
             // kleine Abweichungen bleiben scharf (Motiv), dann weich ansteigend
-            return uMaxR * smoothstep(0.06, 0.45, abs(naehe - uFokus));
+            return uMaxR * smoothstep(0.06, 0.35, abs(naehe - uFokus));
         }
 
         vec3 linear(vec3 c) { return c * c; }   // Näherung für Gamma 2: billig und für Bokeh ausreichend
@@ -180,11 +181,11 @@ internal object PortraetGpu {
             float hintenW = 1.0;
             vec3 vorne = vec3(0.0);
             float vorneA = 0.0;
-            float flaeche = R * R / 48.0;
-            // Vogel-Scheibe, 48 Punkte, Goldener Winkel
-            for (int i = 1; i < 48; i++) {
+            float flaeche = R * R / 64.0;
+            // Vogel-Scheibe, 64 Punkte, Goldener Winkel
+            for (int i = 1; i < 64; i++) {
                 float fi = float(i);
-                float rr = sqrt(fi / 48.0) * R;
+                float rr = sqrt(fi / 64.0) * R;
                 float a = fi * 2.39996;
                 vec2 q = uv + vec2(cos(a), sin(a)) * rr / uGroesse;
                 float nq = texture2D(uTiefe, q).r;

@@ -165,7 +165,9 @@ object Portraet {
             val schritt = max(1, r / 4)
             val altN = naehe.copyOf()
             val altG = gewicht.copyOf()
-            for (y in 0 until h) for (x in 0 until w) {
+            // Zeilen auf 4 Fäden (Michelle 0.8.62: Tiefe 722 ms); jeder Bildpunkt schreibt nur sich, gelesen wird altN/altG
+            (0 until 4).map { teil -> java.util.concurrent.CompletableFuture.runAsync {
+            for (y in teil until h step 4) for (x in 0 until w) {
                 val i = y * w + x
                 if (altG[i] >= 1f) continue
                 var z = 0f; var n = 0f
@@ -194,6 +196,7 @@ object Portraet {
                     gewicht[i] = maxOf(altG[i], (n / 8f).coerceAtMost(0.99f))
                 }
             }
+            } }.forEach { it.get() }
         }
         val hoechst = naehe.copyOf().also { it.sort() }.let { it[(it.size * 0.98f).toInt().coerceAtMost(it.size - 1)] }.coerceAtLeast(1f)
         for (i in naehe.indices) naehe[i] = (naehe[i] / hoechst).coerceIn(0f, 1f)

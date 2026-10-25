@@ -59,7 +59,7 @@ class PortraetSpanneTest {
         val w = 64; val h = 48
         val n = FloatArray(w * h) { i -> 0.1f + 0.8f * (i % w) / 63f }
         val (vorn, hinten) = Portraet.motivSpanne(n, w, h, 32, 24, n[24 * w + 32])
-        assertEquals(0.20f, vorn, 0.001f)
+        assertEquals(0.30f, vorn, 0.001f)
         // hinten nie bis an die Schwelle zum Hintergrund
         assertTrue(hinten <= 0.10f)
     }

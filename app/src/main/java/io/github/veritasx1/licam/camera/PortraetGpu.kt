@@ -38,6 +38,10 @@ internal object PortraetGpu {
         val flaeche = EGL14.eglCreatePbufferSurface(display, konfig, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
         try {
             if (!EGL14.eglMakeCurrent(display, flaeche, flaeche, kontext)) return null
+            // Zeiten je Schritt (Michelle 0.8.78: GPU + Auslesen ≈ 0,55–0,6 s, JPEG nur 0,12 s); glFinish nur zum Messen
+            val zeiten = ArrayList<Pair<String, Long>>()
+            var tz = android.os.SystemClock.elapsedRealtime()
+            fun mark(name: String) { GLES20.glFinish(); val j = android.os.SystemClock.elapsedRealtime(); zeiten += name to (j - tz); tz = j }
             val maxTex = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
             if (b > maxTex || h > maxTex) return null
             val p = programm(UNSCHAERFE) ?: return null
@@ -48,6 +52,7 @@ internal object PortraetGpu {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0])
             filter(GLES20.GL_LINEAR)
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bild, 0)
+            mark("Start+Hochladen")
             GLES20.glUniform1i(GLES20.glGetUniformLocation(p, "uBild"), 0)
             // Nähe in Rot, in Grün der größte Vordergrund-Kreis der Umgebung (wie weit ein unscharfer Vordergrund
             // hier hereinreichen kann) – bestimmt, ob ein scharfer Punkt trotzdem sammeln muss
@@ -101,6 +106,7 @@ internal object PortraetGpu {
             GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uZoneHinten"), tiefe.zoneHinten)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uMaxR"), maxR / 2f)
             flaecheZeichnen(p)
+            mark("Unschärfe halb")
 
             // 2. Zusammensetzen in voller Auflösung: scharfe Stellen aus dem Original, weiche aus Schritt 1
             if (!ziel(GLES20.GL_TEXTURE3, tex[3], b, h, fbo[1])) return null
@@ -111,11 +117,17 @@ internal object PortraetGpu {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[2])
             GLES20.glUniform2f(GLES20.glGetUniformLocation(pz, "uGroesse"), b.toFloat(), h.toFloat())
             flaecheZeichnen(pz)
+            mark("Zusammensetzen")
             val puffer = ByteBuffer.allocateDirect(b * h * 4).order(ByteOrder.nativeOrder())
             GLES20.glReadPixels(0, 0, b, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, puffer)
             if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return null
+            mark("Auslesen")
             puffer.position(0)
-            return Bitmap.createBitmap(b, h, Bitmap.Config.ARGB_8888).also { it.copyPixelsFromBuffer(puffer) }
+            return Bitmap.createBitmap(b, h, Bitmap.Config.ARGB_8888).also {
+                it.copyPixelsFromBuffer(puffer)
+                mark("Bitmap")
+                Log.i("LiCam-Tempo", "Porträt-GPU: " + zeiten.joinToString(", ") { (n, ms) -> "$n $ms ms" })
+            }
         } catch (e: Throwable) {
             Log.w("LiCam", "Porträt GPU", e)
             return null

@@ -20,7 +20,9 @@ import kotlin.math.sqrt
 object Portraet {
     /** Breite der Tiefenkarte; die Höhe folgt dem Seitenverhältnis des Hauptbilds. */
     const val TIEFE_BREITE = 256
-    private const val ZONE_VORN_MAX = 0.20f
+    // vorn bis 0,30: das Motiv begrenzt seit 0.8.77 die Vordergrund-Schwelle (Michelle 0.8.79: Spanne bis 1,00, untere
+    // Kartonfront bei Deckel 0,20 voll weich)
+    private const val ZONE_VORN_MAX = 0.30f
 
     /**
      * Ergebnis: Nähe 0 (Hintergrund) … 1 (am nächsten) je Punkt der kleinen Karte, dazu die Nähe am Fokuspunkt und die

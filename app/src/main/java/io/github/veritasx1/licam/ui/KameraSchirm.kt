@@ -150,6 +150,7 @@ fun KameraSchirm(
     zurAnsicht: () -> Unit,
     ausloeser: AusloeserSignal,
 ) {
+    Neu("KameraSchirm")
     // Liquid Glass bricht das Livebild (Olaf 23.10.): eine Quelle für alle Glasflächen dieses Bildschirms
     val liveGlas = remember { LiveGlas(kamera.glasProzessor) }
     LiveGlasQuelle(liveGlas, kamera.vorschau)
@@ -174,6 +175,7 @@ private fun KameraInhalt(
     zurAnsicht: () -> Unit,
     ausloeser: AusloeserSignal,
 ) {
+    Neu("KameraInhalt")
     val z = remember { Zustand() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -545,14 +547,17 @@ private fun KameraInhalt(
     LaunchedEffect(kamera.modus) {
         while (kamera.modus == Modus.FOTO) {
             delay(1500)
-            val bild = kamera.vorschau.bitmap ?: continue
-            val klein = android.graphics.Bitmap.createScaledBitmap(bild, 16, 16, true)
-            var summe = 0f
-            for (y in 0 until 16) for (x in 0 until 16) {
-                val p = klein.getPixel(x, y)
-                summe += (0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)) / 255f
-            }
-            val hell = summe / 256f
+            // aus dem Kamerastrom (GlasProzessor, 16 × 16); nur ohne Glas-Effekt wie bisher über das Sucherbild
+            val hell = kamera.glasProzessor.helligkeit.takeIf { it >= 0f } ?: run {
+                val bild = kamera.vorschau.bitmap ?: return@run null
+                val klein = android.graphics.Bitmap.createScaledBitmap(bild, 16, 16, true)
+                var summe = 0f
+                for (y in 0 until 16) for (x in 0 until 16) {
+                    val p = klein.getPixel(x, y)
+                    summe += (0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)) / 255f
+                }
+                summe / 256f
+            } ?: continue
             kamera.dunkel = if (kamera.dunkel) hell < 0.22f else hell < 0.14f
         }
     }
@@ -585,6 +590,7 @@ private fun Knopf(
     onLang: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    Neu("Knopf")
     Box(
         modifier
             .semantics { contentDescription = beschreibung }
@@ -600,6 +606,7 @@ private fun Knopf(
 
 @Composable
 private fun Laufzeit(ms: Long, pausiert: Boolean, modifier: Modifier) {
+    Neu("Laufzeit")
     val s = ms / 1000
     BasicText(
         "%02d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60),
@@ -613,6 +620,7 @@ private fun Laufzeit(ms: Long, pausiert: Boolean, modifier: Modifier) {
 /** Miniatur der letzten Aufnahme unten links, rund (iOS 26, Recherche 1.2). */
 @Composable
 private fun Miniatur(kamera: Kamera, modifier: Modifier, zurAnsicht: () -> Unit) {
+    Neu("Miniatur")
     val beschreibung = stringResource(R.string.last_capture)
     Box(
         modifier
@@ -649,6 +657,7 @@ private fun Miniatur(kamera: Kamera, modifier: Modifier, zurAnsicht: () -> Unit)
  */
 @Composable
 private fun Ausloeser(kamera: Kamera, z: Zustand, modifier: Modifier, ausloesen: () -> Unit) {
+    Neu("Ausloeser")
     val view = LocalView.current
     val videoRing = kamera.modus.video || z.quickTake
     var versatz by remember { mutableFloatStateOf(0f) }
@@ -745,6 +754,7 @@ private fun Ausloeser(kamera: Kamera, z: Zustand, modifier: Modifier, ausloesen:
 /** Zoomstufen über dem Auslöser (0,5× nur mit Ultraweitwinkel, 2× digital); halten und ziehen = Zoomrad. */
 @Composable
 private fun Zoomstufen(kamera: Kamera, z: Zustand) {
+    Neu("Zoomstufen")
     val stufen = buildList {
         if (kamera.zoomMin < 0.95f) add(kamera.zoomMin.coerceAtLeast(0.5f))
         else if (kamera.ultraweitFaktor != null) add(kamera.ultraweitFaktor!!)
@@ -862,6 +872,7 @@ private fun formatZoom(z: Float): String {
  */
 @Composable
 private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
+    Neu("Moduskapsel")
     val modi = kamera.modi()
     val dichte = LocalDensity.current
     val mitten = remember { androidx.compose.runtime.mutableStateMapOf<Modus, Float>() }
@@ -944,6 +955,7 @@ private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
 /** Gelber Fokusrahmen mit Sonne für die Belichtung (H-Werkz); bleibt bei AE/AF-Sperre stehen. */
 @Composable
 private fun Fokusrahmen(pos: Offset, zeit: Int, kamera: Kamera, onAus: () -> Unit) {
+    Neu("Fokusrahmen")
     val dichte = LocalDensity.current
     val groesse = 74.dp
     val px = with(dichte) { groesse.toPx() }
@@ -979,6 +991,7 @@ private fun Fokusrahmen(pos: Offset, zeit: Int, kamera: Kamera, onAus: () -> Uni
 /** Kurzes Abdunkeln beim Auslösen. */
 @Composable
 private fun AusloeseBlitz(zaehler: Int) {
+    Neu("AusloeseBlitz")
     val a = remember { Animatable(0f) }
     LaunchedEffect(zaehler) {
         if (zaehler == 0) return@LaunchedEffect
@@ -991,6 +1004,7 @@ private fun AusloeseBlitz(zaehler: Int) {
 /** Drittelraster (Einstellungen › Raster). */
 @Composable
 private fun Raster() {
+    Neu("Raster")
     Canvas(Modifier.fillMaxSize()) {
         val c = Color(0x66FFFFFF)
         val w = 0.6.dp.toPx()
@@ -1008,6 +1022,7 @@ private fun Raster() {
  */
 @Composable
 private fun Wasserwaage() {
+    Neu("Wasserwaage")
     val context = LocalContext.current
     var winkel by remember { mutableFloatStateOf(0f) }
     var roh by remember { mutableFloatStateOf(0f) }
@@ -1086,6 +1101,7 @@ private fun Wasserwaage() {
 /** QR-Code erkannt: Kapsel über den Zoomstufen; nichts wird von selbst geöffnet (Recherche K6). */
 @Composable
 private fun QrKapsel(text: String) {
+    Neu("QrKapsel")
     val context = LocalContext.current
     val link = text.trim().takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
     val anzeige = link?.let { Uri.parse(it).host ?: it } ?: text.take(40)
@@ -1120,6 +1136,7 @@ private fun QrKapsel(text: String) {
  */
 @Composable
 private fun PanoFuehrung(kamera: Kamera) {
+    Neu("PanoFuehrung")
     var vorschau by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var anteil by remember { mutableFloatStateOf(0f) }
     var kippen by remember { mutableFloatStateOf(0f) }

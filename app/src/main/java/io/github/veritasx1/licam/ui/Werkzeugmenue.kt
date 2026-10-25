@@ -79,6 +79,7 @@ fun Werkzeugmenue(
     einstellungen: Einstellungen,
     bearbeitenStart: Boolean,
 ) {
+    Neu("Werkzeugmenue")
     var gewaehlt by remember { mutableStateOf<Werkzeug?>(null) }
     // iOS 27 (K8): „Bearbeiten“ – Werkzeug antippen = über dem Rahmen hinzufügen, „–“ = entfernen, je Modus getrennt
     var bearbeiten by remember(offen, bearbeitenStart) { mutableStateOf(offen && bearbeitenStart) }
@@ -205,8 +206,12 @@ private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, zuEin
             Werkzeug.FORMAT -> Knopf(Symbol.FORMAT, stringResource(R.string.tool_ratio), Color.White, { waehlen(w) }, w)
             Werkzeug.BELICHTUNG -> Knopf(Symbol.SONNE, stringResource(R.string.tool_exposure), if (kamera.belichtung != 0) KameraGelb else Color.White, { waehlen(w) }, w)
             Werkzeug.STILE -> Knopf(Symbol.STILE, stringResource(R.string.tool_styles), if (kamera.stil != io.github.veritasx1.licam.data.Stil.STANDARD) KameraGelb else Color.White, { waehlen(w) }, w)
-            Werkzeug.NACHT -> Knopf(if (kamera.nachtAuto) Symbol.MOND else Symbol.MOND_AUS, stringResource(R.string.tool_night), if (kamera.nachtAktiv) KameraGelb else Color.White, { waehlen(w) }, w)
-            Werkzeug.HDR -> Knopf(Symbol.HDR, stringResource(R.string.tool_hdr), if (kamera.hdr) KameraGelb else Color.White, { waehlen(w) }, w)
+            // Zwei Zustände schalten direkt um wie „Live“ am iPhone, das Symbol zeigt den Zustand (bc1da438, Olaf: „wieso
+            // gibt es das untermenü HDR -> ein/aus eigentlich? das symbol gelb oder weiß reicht doch eigentlich“)
+            Werkzeug.NACHT -> Knopf(if (kamera.nachtAuto) Symbol.MOND else Symbol.MOND_AUS, stringResource(R.string.tool_night), if (kamera.nachtAktiv) KameraGelb else Color.White,
+                { if (inLeiste != null) waehlen(w) else kamera.nachtAuto = !kamera.nachtAuto }, w)
+            Werkzeug.HDR -> Knopf(Symbol.HDR, stringResource(R.string.tool_hdr), if (kamera.hdr) KameraGelb else Color.White,
+                { if (inLeiste != null) waehlen(w) else kamera.hdr = !kamera.hdr }, w)
         }
     } + listOfNotNull(zuEinstellungen?.let { Knopf(Symbol.ZAHNRAD, stringResource(R.string.settings), Color.White, it, null) })
     Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 6.dp)) {

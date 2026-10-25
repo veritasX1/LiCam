@@ -45,6 +45,17 @@ class GlasProzessor : SurfaceProcessor {
     /** Randband, größter Versatz und Unschärfe (σ) in Pixeln der Vorschau, Sättigung als Faktor. */
     @Volatile private var werte = floatArrayOf(0f, 0f, 0f, 1f)
 
+    /**
+     * Mittlere Helligkeit des Suchers 0…1 (−1 = noch keine), alle 45 Bilder aus einem 16 × 16-Abbild. Ersetzt
+     * PreviewView.bitmap für den Nachtmodus: das kopierte alle 1,5 s die ganze Vorschau auf dem RenderThread
+     * (Michelle 0.8.21: copySurfaceInto 18–33 ms).
+     */
+    @Volatile var helligkeit = -1f
+        private set
+    private var bildNr = 0
+    private var fbo = 0
+    private val pixel: ByteBuffer = ByteBuffer.allocateDirect(16 * 16 * 4).order(ByteOrder.nativeOrder())
+
     /** Stil (K11) als Farbmatrix für den ganzen Sucher; vorher RenderEffect auf der TextureView. */
     @Volatile private var stil: FloatArray? = null
 
@@ -159,6 +170,37 @@ class GlasProzessor : SurfaceProcessor {
             EGLExt.eglPresentationTimeANDROID(display, egl, st.timestamp)
             EGL14.eglSwapBuffers(display, egl)
         }
+        if (++bildNr % 45 == 0) messen()
+    }
+
+    private fun messen() {
+        if (fbo == 0) {
+            val t = IntArray(1)
+            GLES20.glGenTextures(1, t, 0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0])
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 16, 16, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            val f = IntArray(1)
+            GLES20.glGenFramebuffers(1, f, 0)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f[0])
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, t[0], 0)
+            fbo = f[0]
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+        GLES20.glViewport(0, 0, 16, 16)
+        GLES20.glUseProgram(durch)
+        viereck(durch)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        pixel.position(0)
+        GLES20.glReadPixels(0, 0, 16, 16, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        var summe = 0f
+        for (i in 0 until 256) {
+            val r = pixel.get(i * 4).toInt() and 0xFF
+            val g = pixel.get(i * 4 + 1).toInt() and 0xFF
+            val b = pixel.get(i * 4 + 2).toInt() and 0xFF
+            summe += (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+        }
+        helligkeit = summe / 256f
     }
 
     private fun flaechenSetzen(f: FloatArray): Int {

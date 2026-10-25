@@ -70,6 +70,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Höchste Bildwiederholrate wie am iPhone (ProMotion): die 30-fps-Sucheroberfläche zog das Display sonst auf 60 Hz
+        // (Michelle 0.8.21), Bedienung und Glas sollen mit 120 Hz laufen
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) display?.let { d ->
+            val jetzt = d.mode
+            d.supportedModes
+                .filter { it.physicalWidth == jetzt.physicalWidth && it.physicalHeight == jetzt.physicalHeight }
+                .maxByOrNull { it.refreshRate }
+                ?.let { m -> window.attributes = window.attributes.apply { preferredDisplayModeId = m.modeId } }
+        }
         einstellungen = Einstellungen(this)
         erlaubt = darf(Manifest.permission.CAMERA)
         setContent {

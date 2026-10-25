@@ -163,6 +163,7 @@ fun Modifier.glas(
             }
         }
         .drawWithContent {
+            Zaehler.zaehle("D:glas")
             rect.set(0f, 0f, size.width, size.height)
             val outline = form.createOutline(size, layoutDirection, this)
             val ecke = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: (size.minDimension / 2)

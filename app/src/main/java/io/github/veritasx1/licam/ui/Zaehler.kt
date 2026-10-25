@@ -1,0 +1,40 @@
+package io.github.veritasx1.licam.ui
+
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Messzähler fürs Ruckeln (e0ea79a3, Michelle 0.8.21: in Ruhe ≈ 30 Bilder/s im Kameratakt neu gezeichnet): je Sekunde
+ * in logcat (`adb logcat -s LiCam-Neu`), welche Composables neu zusammengesetzt wurden (C:) und wie oft gezeichnet (D:).
+ * Schreibt nur, wenn etwas gezählt wurde; ruhig ist es, wenn in Ruhe nichts erscheint.
+ */
+object Zaehler {
+    private val werte = ConcurrentHashMap<String, AtomicInteger>()
+    private val haupt = Handler(Looper.getMainLooper())
+    private var laeuft = false
+
+    fun zaehle(name: String) {
+        werte.getOrPut(name) { AtomicInteger() }.incrementAndGet()
+        if (!laeuft) {
+            laeuft = true
+            haupt.postDelayed(::ausgeben, 1000)
+        }
+    }
+
+    private fun ausgeben() {
+        val stand = werte.entries.map { it.key to it.value.getAndSet(0) }.filter { it.second > 0 }.sortedByDescending { it.second }
+        laeuft = false
+        if (stand.isNotEmpty()) Log.i("LiCam-Neu", stand.joinToString("  ") { "${it.first}=${it.second}" })
+    }
+}
+
+/** Zählt jedes Neuzusammensetzen der umgebenden Composable. */
+@Composable
+fun Neu(name: String) {
+    SideEffect { Zaehler.zaehle("C:$name") }
+}

@@ -472,44 +472,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             // Notfalls das mittlere Bild unverändert sichern – nie eine Aufnahme verlieren
             val jpeg = bild?.let { b -> java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it); b.recycle() }.toByteArray() }
                 ?: bilder.getOrNull(bilder.size / 2)
-            if (jpeg != null) {
-                val resolver = context.contentResolver
-                resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, Ablage.fotoWerte(ausgeloest))?.let { uri ->
-                    resolver.openOutputStream(uri)?.use { it.write(jpeg) }
-                    if (bild != null) runCatching {
-                        resolver.openFileDescriptor(uri, "rw")?.use { fd ->
-                            val exif = androidx.exifinterface.media.ExifInterface(fd.fileDescriptor)
-                            // 3579c4a5: Aufnahmedatum, Hersteller, Belichtung … aus dem mittleren Einzelbild übernehmen
-                            val mitte = bilder.getOrNull(bilder.size / 2)
-                            if (mitte != null) runCatching {
-                                val quelle = androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(mitte))
-                                io.github.veritasx1.licam.data.Stil.EXIF_FELDER.forEach { f -> quelle.getAttribute(f)?.let { exif.setAttribute(f, it) } }
-                            }
-                            // Datum vom Auslösen wie Dateiname und DATE_TAKEN (Apple; Michelle 0.8.17: mittleres Bild lag 3 s später)
-                            val stempel = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
-                            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL, stempel)
-                            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_DIGITIZED, stempel)
-                            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME, stempel)
-                            if (exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL) == null) {
-                                val versatz = java.text.SimpleDateFormat("XXX", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
-                                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL, versatz)
-                            }
-                            exif.setAttribute(
-                                androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
-                                when (drehungBild) {
-                                    90 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90
-                                    180 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180
-                                    270 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270
-                                    else -> androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
-                                }.toString(),
-                            )
-                            if (einstellungen.ortsangabe) ort()?.let { exif.setGpsInfo(it) }
-                            exif.saveAttributes()
-                        }
-                    }
-                    gestalten(uri)
-                }
-            }
+            val tKodiert = android.os.SystemClock.elapsedRealtime()
+            // 3579c4a5: Aufnahmedatum, Hersteller, Belichtung … aus dem mittleren Einzelbild
+            if (jpeg != null) sichern(jpeg, bilder.getOrNull(bilder.size / 2) ?: jpeg, drehungBild, ausgeloest)
+            Log.i(TEMPO, "Mischen+Kodieren ${tKodiert - tRechnen} ms, Sichern ${android.os.SystemClock.elapsedRealtime() - tKodiert} ms")
             Log.i(TEMPO, "Verrechnet und gesichert in ${android.os.SystemClock.elapsedRealtime() - tRechnen} ms")
             ladeLetzte()
             haupt.execute { rechnet = (rechnet - 1).coerceAtLeast(0) }
@@ -1147,34 +1113,49 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         })
     }
 
-    /** Sichert ein fertiges JPEG mit Datum vom Auslösen, EXIF aus [quelle], Drehung und Ort; gibt die Uri zurück. */
+    /**
+     * Sichert ein fertiges JPEG mit Datum vom Auslösen, EXIF aus [quelle], Drehung und Ort; gibt die Uri zurück. Die
+     * EXIF-Felder kommen in einer Cache-Datei dazu, nach MediaStore wird nur einmal geschrieben (f0faeb77: vorher
+     * schrieb saveAttributes die Datei über FUSE ein zweites Mal ganz neu).
+     */
     private fun sichern(jpeg: ByteArray, quelle: ByteArray, drehungBild: Int, ausgeloest: Long): Uri? {
-        val resolver = context.contentResolver
-        val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, Ablage.fotoWerte(ausgeloest)) ?: return null
-        resolver.openOutputStream(uri)?.use { it.write(jpeg) }
-        runCatching {
-            resolver.openFileDescriptor(uri, "rw")?.use { fd ->
-                val exif = androidx.exifinterface.media.ExifInterface(fd.fileDescriptor)
-                runCatching {
-                    val q = androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(quelle))
-                    io.github.veritasx1.licam.data.Stil.EXIF_FELDER.forEach { f -> q.getAttribute(f)?.let { exif.setAttribute(f, it) } }
-                }
-                val stempel = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
-                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL, stempel)
-                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME, stempel)
-                exif.setAttribute(
-                    androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
-                    when (drehungBild) {
-                        90 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90
-                        180 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180
-                        270 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270
-                        else -> androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
-                    }.toString(),
-                )
-                if (einstellungen.ortsangabe) ort()?.let { exif.setGpsInfo(it) }
-                exif.saveAttributes()
+        val zwischen = java.io.File(context.cacheDir, "sichern-${android.os.SystemClock.elapsedRealtimeNanos()}.jpg")
+        val fertig = runCatching {
+            zwischen.writeBytes(jpeg)
+            val exif = androidx.exifinterface.media.ExifInterface(zwischen)
+            runCatching {
+                val q = androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(quelle))
+                io.github.veritasx1.licam.data.Stil.EXIF_FELDER.forEach { f -> q.getAttribute(f)?.let { exif.setAttribute(f, it) } }
             }
-        }
+            // Datum vom Auslösen wie Dateiname und DATE_TAKEN (Apple; Michelle 0.8.17: mittleres Bild lag 3 s später)
+            val stempel = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
+            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL, stempel)
+            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_DIGITIZED, stempel)
+            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME, stempel)
+            if (exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL) == null) {
+                val versatz = java.text.SimpleDateFormat("XXX", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
+                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL, versatz)
+            }
+            exif.setAttribute(
+                androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                when (drehungBild) {
+                    90 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90
+                    180 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180
+                    270 -> androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270
+                    else -> androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+                }.toString(),
+            )
+            if (einstellungen.ortsangabe) ort()?.let { exif.setGpsInfo(it) }
+            exif.saveAttributes()
+            zwischen.readBytes()
+        }.onFailure { Log.w(TAG, "EXIF", it) }.getOrNull() ?: jpeg
+        zwischen.delete()
+        val resolver = context.contentResolver
+        // IS_PENDING, bis die Datei vollständig ist (Michelle: andere Apps sahen sonst kurz eine leere Datei)
+        val werte = Ablage.fotoWerte(ausgeloest).apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1) }
+        val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, werte) ?: return null
+        resolver.openOutputStream(uri)?.use { it.write(fertig) }
+        resolver.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         gestalten(uri)
         return uri
     }

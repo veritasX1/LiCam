@@ -84,10 +84,11 @@ class WeitStrom(private val context: Context, private val id: String, private va
     /** Das Bild mit dem Zeitstempel am nächsten an [zeit] (Sensorzeit des Fotos, ns). */
     fun naechstes(zeit: Long): Bild? = synchronized(bilder) { bilder.minByOrNull { kotlin.math.abs(it.zeit - zeit) } }
 
+    /** CameraDevice.close() blockiert – deshalb auf dem eigenen Faden, nicht auf dem UI-Faden. */
     fun stoppen() {
-        runCatching { geraet?.close() }
-        geraet = null
         handler.post {
+            runCatching { geraet?.close() }
+            geraet = null
             runCatching { leser?.close() }
             leser = null
             faden.quitSafely()

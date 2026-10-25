@@ -49,10 +49,13 @@ class FrontStrom(private val context: Context, private val id: String, private v
         return this
     }
 
+    /** CameraDevice.close() blockiert – deshalb auf dem eigenen Faden, nicht auf dem UI-Faden. */
     fun stoppen() {
-        runCatching { geraet?.close() }
-        geraet = null
-        faden.quitSafely()
+        handler.post {
+            runCatching { geraet?.close() }
+            geraet = null
+            faden.quitSafely()
+        }
     }
 
     private companion object { const val TAG = "LiCam-Tempo" }

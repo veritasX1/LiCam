@@ -309,7 +309,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         // Mitschnitt 0.8.39: ein Moduswechsel blockierte den UI-Faden 473 ms im Touch-Handler); schnelles Weiterwischen
         // ergibt eine Bindung
         bindAufschub?.let { aufschubHandler.removeCallbacks(it) }
-        bindAufschub = Runnable { bindAufschub = null; binden() }.also { aufschubHandler.postDelayed(it, 260) }
+        // 450 ms: erst wenn die Feder der Kapsel ausgelaufen ist (Michelle 0.8.43: Pille hinkte, Band ruckte)
+        bindAufschub = Runnable { bindAufschub = null; binden() }.also { aufschubHandler.postDelayed(it, 450) }
     }
 
     private val aufschubHandler = android.os.Handler(android.os.Looper.getMainLooper())

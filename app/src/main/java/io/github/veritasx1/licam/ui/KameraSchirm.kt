@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -925,8 +926,27 @@ private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
     var kapselBreite by remember { mutableFloatStateOf(0f) }
     var zug by remember { mutableFloatStateOf(0f) }
     val ziel = kapselBreite / 2 - (mitten[kamera.modus] ?: 0f)
-    val verschiebung by animateFloatAsState(ziel, li.material.LiBewegung.KNAPP.spec(), label = "modi")
-    val pille by animateFloatAsState(breiten[kamera.modus] ?: 0f, li.material.LiBewegung.KNAPP.spec(), label = "pille")
+    // Wie am iPhone (Michelles Aufnahme 0.8.43): das Band gleitet sofort, die Pille bleibt in der Mitte, das Gelb blendet
+    // über, wenn das Wort dort ankommt. Stellung, Pillenbreite und Gelb werden nur in Layout- und Zeichen-Lambdas gelesen.
+    val verschiebung = animateFloatAsState(ziel, li.material.LiBewegung.KNAPP.spec(), label = "modi")
+    /** Inhaltsstelle unter der Kapselmitte. */
+    fun mitteJetzt() = kapselBreite / 2 - (verschiebung.value + zug)
+    /** Pillenbreite: zwischen den Breiten der Namen links und rechts der Mitte gemittelt. */
+    fun pillenBreite(): Float {
+        val p = mitteJetzt()
+        val liste = modi.mapNotNull { m -> mitten[m]?.let { it to (breiten[m] ?: 0f) } }.sortedBy { it.first }
+        if (liste.isEmpty()) return 0f
+        val rechts = liste.indexOfFirst { it.first >= p }
+        return when {
+            rechts <= 0 -> liste.first().second
+            else -> {
+                val (xa, wa) = liste[rechts - 1]
+                val (xb, wb) = liste[rechts]
+                val t = ((p - xa) / (xb - xa).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                wa + (wb - wa) * t
+            }
+        }.let { if (rechts < 0) liste.last().second else it }
+    }
     Box(
         modifier
             .height(44.dp)
@@ -952,13 +972,16 @@ private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        // Pille: fest in der Mitte, Breite folgt dem gewählten Namen
-        if (pille > 0f) Box(
+        // Pille: fest in der Mitte, Breite folgt dem Namen, der gerade unter ihr steht
+        Box(
             Modifier
                 .align(Alignment.Center)
-                // etwas Luft um den Namen (Olaf: „ZEITRAFFER rutscht aus der Pille“)
-                .width(with(dichte) { pille.toDp() } + 8.dp)
-                .height(33.dp)
+                .layout { messbar, grenzen ->
+                    // etwas Luft um den Namen (Olaf: „ZEITRAFFER rutscht aus der Pille“)
+                    val w = (pillenBreite() + 8.dp.toPx()).roundToInt().coerceAtLeast(0)
+                    val pl = messbar.measure(androidx.compose.ui.unit.Constraints.fixed(w, 33.dp.roundToPx()))
+                    layout(pl.width, pl.height) { pl.place(0, 0) }
+                }
                 .background(Color(0x40FFFFFF), RoundedCornerShape(50))
                 .border(0.75.dp, Color(0x59FFFFFF), RoundedCornerShape(50)),
         )
@@ -976,7 +999,7 @@ private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
                     )
                 }
                 .wrapContentWidth(Alignment.Start, unbounded = true)
-                .offset { IntOffset((verschiebung + zug).roundToInt(), 0) },
+                .offset { IntOffset((verschiebung.value + zug).roundToInt(), 0) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (m in modi) {
@@ -997,11 +1020,15 @@ private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
                 ) {
                     BasicText(
                         stringResource(m.titel).uppercase(),
-                        style = weiss.copy(
-                            fontSize = 15.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold,
-                            color = if (gewaehlt) ModusGelb else Color.White,
-                        ),
+                        style = weiss.copy(fontSize = 15.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
+                        // gelb, je näher das Wort der Mitte ist (beim Zeichnen gelesen, ohne Neuzusammensetzen)
+                        color = {
+                            val x = mitten[m] ?: Float.MAX_VALUE
+                            val halb = ((breiten[m] ?: 1f) / 2f).coerceAtLeast(1f)
+                            val naehe = (1f - kotlin.math.abs(x - mitteJetzt()) / halb).coerceIn(0f, 1f)
+                            androidx.compose.ui.graphics.lerp(Color.White, ModusGelb, naehe)
+                        },
                     )
                 }
             }

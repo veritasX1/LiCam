@@ -72,6 +72,7 @@
     <string name="settings_preserve_format">Aspect Ratio and Flash</string>
     <string name="settings_preserve_hdr">HDR and Night Mode</string>
     <string name="settings_preserve_dual">Dual Capture</string>
+    <string name="settings_preserve_macro">Macro Control</string>
     <string name="settings_preserve_exposure_footer">Keep the exposure as last set when you open the camera again.</string>
     <string name="settings_scan">Scan QR Codes</string>
     <string name="settings_volume">Use Volume Up for Burst</string>

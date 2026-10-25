@@ -73,6 +73,7 @@
     <string name="settings_preserve_format">Format und Blitz</string>
     <string name="settings_preserve_hdr">HDR und Nachtmodus</string>
     <string name="settings_preserve_dual">Doppelaufnahme</string>
+    <string name="settings_preserve_macro">Makrosteuerung</string>
     <string name="settings_preserve_exposure_footer">Die Belichtung bleibt beim nächsten Öffnen wie zuletzt eingestellt.</string>
     <string name="settings_scan">QR-Codes scannen</string>
     <string name="settings_volume">„Lauter“ für Serie verwenden</string>

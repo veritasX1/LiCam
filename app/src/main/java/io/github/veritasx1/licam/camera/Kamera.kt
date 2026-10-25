@@ -227,8 +227,11 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Motiv ist nah genug für Makro – dann zeigt sich die Blume (mit Makrosteuerung). */
     var makroNah by mutableStateOf(false)
         private set
-    /** Blume angetippt: kein automatischer Wechsel bis zum nächsten Öffnen der App (wie iOS). */
-    var makroAus by mutableStateOf(false)
+    /**
+     * Blume angetippt: kein automatischer Wechsel bis zum nächsten Öffnen der App (wie iOS); mit „Einstellungen
+     * beibehalten › Makrosteuerung“ auch über einen Neustart (Olaf 25.10.: „man muss diese automatik abschalten können“).
+     */
+    var makroAus by mutableStateOf(einstellungen.makroBehalten && einstellungen.wahr("makro_aus", false))
         private set
     /** Nahgrenzen in Dioptrien (g84: Haupt 10 = 10 cm, Ultraweit 40 = 2,5 cm), 0 = unbekannt bzw. Fixfokus. */
     private var hauptNahgrenze = 0f
@@ -412,7 +415,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (!abgebunden) return
         abgebunden = false
         // Blume aus gilt bis zum Verlassen der Kamera (iOS)
-        makroAus = false
+        if (!einstellungen.makroBehalten) makroAus = false
         lage.enable()
         binden()
     }
@@ -499,6 +502,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun makroUmschalten() {
         if (nimmtAuf) return
         makroAus = !makroAus
+        einstellungen.setzeWahr("makro_aus", makroAus)
         if (makroAus && makro) makroWechsel(false)
         else if (!makroAus && makroNah && !makro && makroErlaubt) makroWechsel(true)
     }

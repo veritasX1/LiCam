@@ -1467,7 +1467,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             val l = kotlin.math.sqrt(rx * rx + ry * ry)
             // quer ±2: die Richtung aus LENS_POSE_TRANSLATION ist nur so gut wie die Werkskalibrierung (g84: 6,6°
             // laut Pose, ≈ 3,4° laut Bildpaar → bei 13 px Versatz ≈ 0,7 px daneben)
-            if (l > 1e-5f) Portraet.Geometrie(anteil, rx / l, ry / l, quer = if (gemessen) 2 else 20) else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
+            // Nähe liegt am g84 entlang (tx, −ty) immer auf der Plusseite (alle Logs seit 0.8.71: „nah = +“)
+            if (l > 1e-5f) Portraet.Geometrie(anteil, rx / l, ry / l, quer = if (gemessen) 2 else 20, nahSeite = if (gemessen) 1 else 0) else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
         } else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
         return PortraetKamera(CameraSelector.DEFAULT_BACK_CAMERA, haupt.id, weit.id, geometrie)
     }
@@ -1521,19 +1522,27 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         270 -> 1f - fy to fx
                         else -> fx to fy
                     }
+                    // Vollbild schon parallel zur Tiefe entpacken (sonst danach ≈ 0,15–0,2 s auf dem Rechenfaden)
+                    val vollbild = java.util.concurrent.CompletableFuture.supplyAsync {
+                        if (weit == null) null else runCatching { android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }.getOrNull()
+                    }
                     val tiefe = if (weit == null) null else runCatching {
                         Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6])
                     }.onFailure { Log.w(TAG, "Porträt-Tiefe", it) }.getOrNull()
                     val t1 = android.os.SystemClock.elapsedRealtime()
                     var fertig: ByteArray = jpeg
                     if (tiefe != null) {
-                        val bild = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+                        val bild = vollbild.get()
+                        val t2 = android.os.SystemClock.elapsedRealtime()
                         val weich = bild?.let { PortraetGpu.unschaerfen(it, tiefe, staerke) }
                         bild?.recycle()
+                        val t3 = android.os.SystemClock.elapsedRealtime()
                         if (weich != null) {
                             fertig = java.io.ByteArrayOutputStream().also { weich.compress(Bitmap.CompressFormat.JPEG, 95, it); weich.recycle() }.toByteArray()
                         }
+                        Log.i(TEMPO, "Porträt: Vollbild wartete ${t2 - t1} ms, Unschärfe (GPU + Auslesen) ${t3 - t2} ms, JPEG ${android.os.SystemClock.elapsedRealtime() - t3} ms")
                     } else {
+                        vollbild.get()?.recycle()
                         haupt.execute { fehler = context.getString(io.github.veritasx1.licam.R.string.portrait_failed) }
                     }
                     Log.i(TEMPO, "Porträt: Tiefe ${t1 - t0} ms (${if (tiefe == null) "keine" else "Fokus ${"%.2f".format(tiefe.fokus)}"}), Unschärfe+JPEG ${android.os.SystemClock.elapsedRealtime() - t1} ms, Weit ${masse[0]}×${masse[1]}")

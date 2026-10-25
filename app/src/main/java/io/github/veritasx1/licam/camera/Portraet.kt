@@ -32,7 +32,7 @@ object Portraet {
      * Geometrie aus den Kameradaten: welcher Mittelausschnitt des Weitwinkelbilds dem Hauptbild entspricht (Anteil der
      * Breite/Höhe) und in welche Richtung die Basislinie im Bild zeigt (Einheitsvektor, Sensorkoordinaten).
      */
-    class Geometrie(val anteil: Float, val richtungX: Float, val richtungY: Float, val quer: Int = 2)
+    class Geometrie(val anteil: Float, val richtungX: Float, val richtungY: Float, val quer: Int = 2, val nahSeite: Int = 0)
 
     /**
      * [haupt]: JPEG der Hauptkamera (Sensorlage, unrotiert). [weit]: Helligkeit eines Ausschnitts des Weitwinkelbilds
@@ -119,15 +119,19 @@ object Portraet {
         // Blockvergleich entlang einer Achse (±quer), auf 4 Fäden verteilt (Michelle 0.8.31: 10 s); liefert Bestkosten und
         // Versatz. Die Kosten je Versatz (bestes quer) bleiben als Würfel stehen: daraus der Versatz auf Bruchteile eines
         // Bildpunkts (Parabel durch die Nachbarn, wie Pixel 2) – bei 256 px Breite trennen 1 m und unendlich nur ≈ 2 px
-        fun suche(ref: FloatArray, ziel: FloatArray, rx: Float, ry: Float, quer: Int, mitSgm: Boolean = true): Pair<FloatArray, FloatArray> {
-            val anzahl = 2 * reichweite + 1
+        // Ist die Seite der Nähe bekannt (g84: immer +, alle Logs seit 0.8.71), reicht −4 … +reichweite statt ±reichweite
+        // (25 statt 41 Stufen für Suche und SGM; Michelle 0.8.77: bis zur Gegenprüfung 0,6 s); die Gegenprüfung spiegelt
+        fun suche(ref: FloatArray, ziel: FloatArray, rx: Float, ry: Float, quer: Int, mitSgm: Boolean = true, seite: Int = 0): Pair<FloatArray, FloatArray> {
+            val dMin = if (seite > 0) -4 else -reichweite
+            val dMax = if (seite < 0) 4 else reichweite
+            val anzahl = dMax - dMin + 1
             val wuerfel = Array(anzahl) { FloatArray(w * h) { Float.MAX_VALUE } }
             (0 until anzahl).chunked((anzahl + 3) / 4).map { teil ->
                 java.util.concurrent.CompletableFuture.runAsync {
                     val kosten = FloatArray(w * h)
                     val zeile = FloatArray(w * h)
                     for (di in teil) for (q in -quer..quer) {
-                        val d = di - reichweite
+                        val d = di + dMin
                         val dx = (d * rx - q * ry).roundToInt()
                         val dy = (d * ry + q * rx).roundToInt()
                         for (y in 0 until h) {
@@ -157,14 +161,14 @@ object Portraet {
                     if (nenner > 1e-6f) fein = ((cm - cp) / (2 * nenner)).coerceIn(-0.5f, 0.5f)
                 }
                 best[i] = c0
-                versatz[i] = bi - reichweite + fein
+                versatz[i] = bi + dMin + fein
             }
             return best to versatz
         }
         // Welche Achse ist die Basislinie? Mit Kalibrierung (g84, Michelles Dump 25.10.: 12,8 mm, 6,6° schräg, gleiche
         // Drehung, Hauptpunkte mittig) gilt sie; ohne (quer > 4) beide Achsen rechnen, die mit den geringeren Kosten gilt
         // (Michelle 0.8.55: entlang der falschen Achse entstehen waagerechte Streifen).
-        val (bestA, versA) = suche(a, b, g.richtungX, g.richtungY, quer)
+        val (bestA, versA) = suche(a, b, g.richtungX, g.richtungY, quer, seite = g.nahSeite)
         val achseA = if (quer <= 4) true else {
             val (bestB, _) = suche(a, b, -g.richtungY, g.richtungX, quer)
             bestA.average() <= bestB.average()
@@ -185,7 +189,7 @@ object Portraet {
         // Gegenprüfung ohne SGM: sie soll nur Fehlvergleiche und Verdeckung erkennen (Michelle 0.8.74: Tiefe 1,45 s, SGM
         // je Suche ≈ 0,3 s)
         val tSuche = android.os.SystemClock.elapsedRealtime()
-        val zurueck = suche(b, a, rx, ry, quer, mitSgm = false).second
+        val zurueck = suche(b, a, rx, ry, quer, mitSgm = false, seite = if (achseA) -g.nahSeite else 0).second
         android.util.Log.i("LiCam-Tempo", "Porträt: Gegenprüfung ${android.os.SystemClock.elapsedRealtime() - tSuche} ms, bis hier ${android.os.SystemClock.elapsedRealtime() - t0} ms")
         val stimmig = BooleanArray(w * h) { i ->
             val x = i % w; val y = i / w

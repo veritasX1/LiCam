@@ -5,6 +5,7 @@
     <string name="mode_pano">Pano</string>
     <string name="mode_portrait">Portrait</string>
     <string name="tool_dual">Dual</string>
+    <string name="viewer_depth">Depth Control</string>
     <string name="portrait_beta">Beta · depth from two cameras</string>
     <string name="portrait_failed">Portrait: no depth computed, photo saved without blur</string>
     <string name="pano_hint">Move continuously in the direction of the arrow.</string>

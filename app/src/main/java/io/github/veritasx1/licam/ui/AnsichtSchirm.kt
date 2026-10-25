@@ -101,6 +101,8 @@ fun AnsichtSchirm(zurueck: () -> Unit, geaendert: () -> Unit) {
     var mehr by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     var favoriten by remember { mutableStateOf(setOf<String>()) }
+    // „Tiefe anpassen“ (K17): Regler offen, und ein Zähler, der neu gerechnete Fotos neu laden lässt
+    var tiefeOffen by remember { mutableStateOf(false) }
     val aufnahmen = liste ?: return Box(Modifier.fillMaxSize().background(Color.Black))
     Box(Modifier.fillMaxSize().background(if (bedienung) Color.White else Color.Black)) {
         if (aufnahmen.isEmpty()) {
@@ -118,6 +120,37 @@ fun AnsichtSchirm(zurueck: () -> Unit, geaendert: () -> Unit) {
                 zoomGeaendert = { if (pager.currentPage == i) gezoomt = it })
         }
         val aktuell = aufnahmen.getOrNull(pager.currentPage)
+        val hatTiefe = remember(aktuell) { aktuell?.let { !it.video && io.github.veritasx1.licam.camera.TiefeAnpassen.hatTiefe(context, it.uri) } ?: false }
+        if (!hatTiefe) tiefeOffen = false
+        if (bedienung && hatTiefe && aktuell != null) {
+            // ƒ-Kapsel unter der oberen Leiste, darunter der Regler (Fotos › Bearbeiten › ƒ am iPhone)
+            var staerke by remember(aktuell) { mutableStateOf(io.github.veritasx1.licam.camera.TiefeAnpassen.staerke(context, aktuell.uri)) }
+            Column(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                BasicText(
+                    "ƒ " + "%.1f".format(io.github.veritasx1.licam.camera.TiefeAnpassen.blende(staerke)).replace('.', ','),
+                    Modifier
+                        .glasFlach(RoundedCornerShape(50), hell = true)
+                        .semantics { contentDescription = context.getString(R.string.viewer_depth) }
+                        .clickable { tiefeOffen = !tiefeOffen }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    style = TextStyle(color = if (tiefeOffen) KameraGelb else Schwarz, fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                )
+                if (tiefeOffen) {
+                    li.ui.LiRegler(
+                        wert = staerke,
+                        onAendern = { staerke = it },
+                        modifier = Modifier.width(260.dp).padding(top = 10.dp),
+                        dunkel = false,
+                    )
+                    // erst rechnen, wenn der Regler kurz ruht
+                    LaunchedEffect(staerke) {
+                        kotlinx.coroutines.delay(450)
+                        val ok = withContext(Dispatchers.IO) { io.github.veritasx1.licam.camera.TiefeAnpassen.neuRechnen(context, aktuell.uri, staerke) }
+                        if (ok) { NeuGeladen.stand++; geaendert() }
+                    }
+                }
+            }
+        }
         AnimatedVisibility(bedienung, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Glasknopf(Symbol.ZURUECK, stringResource(R.string.back), Modifier.align(Alignment.CenterStart)) { zurueck() }
@@ -421,7 +454,7 @@ private fun Seite(aufnahme: Aufnahme, aktiv: Boolean, umschalten: () -> Unit, zo
                 )
             }
         } else {
-            val bild by produceState<Bitmap?>(null, aufnahme.uri) {
+            val bild by produceState<Bitmap?>(null, aufnahme.uri, NeuGeladen.stand) {
                 value = withContext(Dispatchers.IO) {
                     runCatching {
                         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, aufnahme.uri)) { d, info, _ ->
@@ -447,4 +480,9 @@ private fun Seite(aufnahme: Aufnahme, aktiv: Boolean, umschalten: () -> Unit, zo
             }
         }
     }
+}
+
+/** Zählt neu gerechnete Fotos („Tiefe anpassen“), damit die Ansicht sie neu lädt. */
+private object NeuGeladen {
+    var stand by mutableStateOf(0)
 }

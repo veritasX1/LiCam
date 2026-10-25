@@ -116,15 +116,31 @@ object Portraet {
         for (y in 0 until h) for (x in 0 until w) if (x < w / 8 || x > w * 7 / 8 || y < h / 8) rand += versatz[y * w + x]
         rand.sort()
         val fern = rand.getOrElse(rand.size / 2) { 0f }
-        // Verlässlichkeit: auf strukturlosen Flächen (Wand, Himmel, Tisch) liefert der Blockvergleich Zufall – dort Nähe 0,
-        // der geführte Filter füllt von den Kanten her (Olaf zur Räumlichen Szene: „erkennt zwar kanten, aber die falschen“)
-        val sq = FloatArray(w * h) { a[it] * a[it] }
-        val m1 = a.copyOf(); val m2 = sq
+        // Verlässlichkeit: der Blockvergleich ist nur dort eindeutig, wo das Bild ENTLANG der Suchrichtung Struktur hat.
+        // Auf glatten Flächen und an Kanten parallel zur Suchrichtung (Aperturproblem) liefert er Zufall bzw. Streifen
+        // (Michelle, Tassentest 0.8.57: waagerechte Zeilen an senkrechten Kanten). Solche Stellen sind UNBEKANNT – nicht
+        // Hintergrund (sonst wurden die glatten Kleckse auf der Tasse weich) – und werden aus den Nachbarn gefüllt.
+        val (rx, ry) = if (achseA) g.richtungX to g.richtungY else -g.richtungY to g.richtungX
+        val gradient = FloatArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            val xa = (x + rx * 1.5f).roundToInt().coerceIn(0, w - 1); val ya = (y + ry * 1.5f).roundToInt().coerceIn(0, h - 1)
+            val xb = (x - rx * 1.5f).roundToInt().coerceIn(0, w - 1); val yb = (y - ry * 1.5f).roundToInt().coerceIn(0, h - 1)
+            abs(a[ya * w + xa] - a[yb * w + xb])
+        }
         val tmp = FloatArray(w * h)
-        kasten(m1, tmp, w, h, block); kasten(m2, tmp, w, h, block)
-        val naehe = FloatArray(w * h) { i ->
-            val varianz = m2[i] - m1[i] * m1[i]
-            if (varianz < 0.08f) 0f else kotlin.math.abs(versatz[i] - fern)
+        kasten(gradient, tmp, w, h, block)
+        val rohNaehe = FloatArray(w * h) { i -> abs(versatz[i] - fern) }
+        val gewicht = FloatArray(w * h) { i -> if (gradient[i] > 0.35f) 1f else 0f }
+        // Auffüllen per normierter Faltung mit wachsendem Radius: Wert = Σ(Nähe · Gewicht) / Σ Gewicht
+        val naehe = rohNaehe.copyOf()
+        for (r in intArrayOf(3, 7, 15)) {
+            val zaehler = FloatArray(w * h) { naehe[it] * gewicht[it] }
+            val nenner = gewicht.copyOf()
+            kasten(zaehler, tmp, w, h, r); kasten(nenner, tmp, w, h, r)
+            for (i in 0 until w * h) if (gewicht[i] < 1f && nenner[i] > 0.02f) {
+                naehe[i] = zaehler[i] / nenner[i]
+                gewicht[i] = maxOf(gewicht[i], (nenner[i] * 4f).coerceAtMost(0.99f))
+            }
         }
         val hoechst = naehe.copyOf().also { it.sort() }.let { it[(it.size * 0.98f).toInt().coerceAtMost(it.size - 1)] }.coerceAtLeast(1f)
         for (i in naehe.indices) naehe[i] = (naehe[i] / hoechst).coerceIn(0f, 1f)

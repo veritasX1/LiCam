@@ -18,6 +18,13 @@ object Messschalter {
     var hochaufloesend = true
     /** HDR als echte Belichtungsreihe −2/0/+2 (langsam, für starkes Gegenlicht) statt aus einem −1-EV-Bild. */
     var hdrReihe = false
+    /** Breite der HDR+-Bilder (Michelle: 4080 × 3072 nur 15 fps, das bremste den Sucher), 0 = 3264. */
+    var hdrBreite = 0
+    /**
+     * Porträt-Ströme zum Ausprobieren (Michelle 0.8.26: Kamera 3 lehnt Sucher + Foto + Weitwinkel-Analyse ab):
+     * 0 = Sucher + Foto (logisch) + Weit (physisch), 1 = Foto auf die physische Hauptkamera, 2 = nur Sucher + Weit.
+     */
+    var portraetStroeme = 0
     var sucherBreite = 0
     var bildrate = 0
 
@@ -28,10 +35,12 @@ object Messschalter {
         if (e.containsKey("glassigma")) glasSigma = e.getFloat("glassigma")
         if (e.containsKey("glassaettigung")) glasSaettigung = e.getFloat("glassaettigung")
         if (e.containsKey("hdrreihe")) hdrReihe = e.getBoolean("hdrreihe")
+        if (e.containsKey("hdrbreite")) hdrBreite = e.getInt("hdrbreite")
+        if (e.containsKey("portraetstroeme")) portraetStroeme = e.getInt("portraetstroeme")
         if (e.containsKey("hochaufloesend")) hochaufloesend = e.getBoolean("hochaufloesend")
         if (e.containsKey("sucherbreite")) sucherBreite = e.getInt("sucherbreite")
         if (e.containsKey("bildrate")) bildrate = e.getInt("bildrate")
     }
 
-    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, hdrreihe=$hdrReihe, sucherbreite=$sucherBreite, bildrate=$bildrate)"
+    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, hdrreihe=$hdrReihe, hdrbreite=$hdrBreite, portraetstroeme=$portraetStroeme, sucherbreite=$sucherBreite, bildrate=$bildrate)"
 }

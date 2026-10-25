@@ -85,6 +85,9 @@ class MainActivity : ComponentActivity() {
                 }
         }
         io.github.veritasx1.licam.ui.beobachteFenster(window.decorView)
+        // Ab Android 15 wählt das System die Bildrate nach der Kategorie der Views; die 30-fps-Sucheroberfläche zog sonst
+        // auf 60 Hz (Michelle 0.8.26, obwohl der Fenstermodus 120 Hz wünscht)
+        if (android.os.Build.VERSION.SDK_INT >= 35) window.decorView.setRequestedFrameRate(android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
         einstellungen = Einstellungen(this)
         erlaubt = darf(Manifest.permission.CAMERA)
         setContent {

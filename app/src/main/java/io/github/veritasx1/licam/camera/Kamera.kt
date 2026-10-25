@@ -121,8 +121,14 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         private set
     private var ultraweitSelektor: CameraSelector? = null
     // ---------- HDR und Nachtmodus (K12) ----------
-    /** HDR aus drei Belichtungen; ab Werk aus, weil die eigene Verrechnung ein paar Sekunden braucht. */
-    var hdr by mutableStateOf(false)
+    /** HDR (ab Werk aus); seit HDR+ (f0faeb77) aus dem Bildpuffer, deshalb bindet ein Wechsel die Kamera neu. */
+    var hdr: Boolean
+        get() = hdrZustand
+        set(v) { if (v != hdrZustand) { hdrZustand = v; binden() } }
+    private var hdrZustand by mutableStateOf(false)
+    /** HDR+ läuft: Sucher und YUV-Puffer statt ImageCapture (die Reihe gibt es per Messschalter hdrreihe). */
+    private val hdrPlusAktiv get() = hdrZustand && modus == Modus.FOTO && !Messschalter.hdrReihe && !mitVideo
+    private val hdrPuffer = HdrPuffer(4)
     /** Nachtmodus automatisch bei wenig Licht (iOS: „schaltet sich automatisch ein“), abschaltbar per Mond. */
     var nachtAuto by mutableStateOf(true)
     /** Die Oberfläche misst die Helligkeit des Suchers und meldet, ob es dunkel ist. */
@@ -337,6 +343,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** Foto mit Auslöser, Lautstärketaste oder Timer. */
     fun foto(fertig: (Uri?) -> Unit = {}) {
         Log.i(TEMPO, "Auslöser: $modus, Foto ${foto != null}, Reihe $mehrbildFertig, Porträt ${portraetKamera != null}")
+        if (hdrPlusAktiv && mehrbildFertig < 0) { hdrPlusFoto(); return }
         val capture = foto ?: return
         if (modus == Modus.PORTRAET && portraetKamera != null && mehrbildFertig < 0) { portraetFoto(capture); return }
         // f0faeb77 (Michelle: „3 Tipps → 2 Fotos“): läuft noch eine Reihe, wird der Tipp vorgemerkt statt verworfen
@@ -843,6 +850,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             )
             .setFlashMode(blitzModus())
             .setTargetRotation(drehung)
+            .apply {
+                // Porträt-Variante 1: Foto auf die physische Hauptkamera statt die logische
+                if (pk != null && Messschalter.portraetStroeme == 1) androidx.camera.camera2.interop.Camera2Interop.Extender(this).setPhysicalCameraId(pk.hauptId)
+            }
             .build()
         // QuickTake nimmt immer 1080p wie am iPhone, unabhängig von der Videoeinstellung (Michelle 0.8.4: dort stand 720p)
         val qualitaet = if (mitVideo) Quality.FHD else when (einstellungen.videoQualitaet) {
@@ -860,7 +871,28 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             if (modus == Modus.ZEITLUPE && zeitlupeFps >= 60) setTargetFrameRate(android.util.Range(zeitlupeFps, zeitlupeFps))
             else if (modus == Modus.VIDEO && !mitVideo && videoFps == 60) setTargetFrameRate(android.util.Range(60, 60))
         }.build()
-        val analyse = if (pk != null && !portraetOhneWeit) {
+        hdrPuffer.leeren()
+        val analyse = if (hdrPlusAktiv && pk == null) {
+            // HDR+: YUV-Puffer gleich belichteter Bilder; 3264 × 2448 statt voller Größe (Michelle: 4080 × 3072 nur 15 fps)
+            val breite = Messschalter.hdrBreite.takeIf { it > 0 } ?: 3264
+            val hoehe = if (verhaeltnis == AspectRatio.RATIO_16_9) breite * 9 / 16 else breite * 3 / 4
+            ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_BLOCK_PRODUCER)
+                .setImageQueueDepth(6)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy(verhaeltnis, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+                        .setResolutionStrategy(
+                            androidx.camera.core.resolutionselector.ResolutionStrategy(
+                                android.util.Size(breite, hoehe), androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                            ),
+                        )
+                        .build(),
+                )
+                .setTargetRotation(drehung)
+                .build().also { it.setAnalyzer(analyseArbeiter, hdrPuffer) }
+        } else if (pk != null && !portraetOhneWeit) {
             // Weitwinkel als zweites Auge: physische Kamera, YUV (physische Ströme können oft kein JPEG), nur Helligkeit
             weitBild = null
             val b = ImageAnalysis.Builder()
@@ -941,11 +973,13 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         p.unbindAll()
         val cam = try {
             // Zeitraffer: nur Sucher und Analyse, damit die Kamera die volle Videoauflösung liefern kann
-            if (modus == Modus.ZEITRAFFER || modus == Modus.PANO) p.bindToLifecycle(owner, selektor, gruppe(preview, null, null, analyse))
+            if (modus == Modus.ZEITRAFFER || modus == Modus.PANO || hdrPlusAktiv) p.bindToLifecycle(owner, selektor, gruppe(preview, null, null, analyse))
             // Fotomodus ohne Videoaufnahme: mit ihr begrenzt der Kameratreiber das JPEG auf Videogröße (Michelle 0.6.1:
             // 3264 × 2448 statt 4080 × 3072). QuickTake schaltet sie erst beim Gedrückthalten zu (mitVideo)
             // QuickTake: nur Sucher und Video, sonst gibt der Treiber dem Video nur 960 × 720 (Michelle 0.8.0)
             else if (mitVideo) p.bindToLifecycle(owner, selektor, gruppe(preview, null, videoCapture, null, ausschnitt = false))
+            // Porträt-Variante 2: nur Sucher + Weitwinkel (prüft, ob Kamera 3 überhaupt zwei Ströme annimmt)
+            else if (pk != null && Messschalter.portraetStroeme == 2) p.bindToLifecycle(owner, selektor, gruppe(preview, null, null, analyse))
             else p.bindToLifecycle(owner, selektor, gruppe(preview, capture, if (video) videoCapture else null, analyse))
         } catch (e: IllegalArgumentException) {
             // Das Gerät schafft nicht alle Ströme zugleich: ohne QR-Analyse
@@ -960,7 +994,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
         camera = cam
         if (pk != null) portraetWaechter(cam)
-        foto = if (modus == Modus.ZEITRAFFER || modus == Modus.PANO || mitVideo) null else capture
+        foto = if (modus == Modus.ZEITRAFFER || modus == Modus.PANO || mitVideo || hdrPlusAktiv) null else capture
         panoKamera = cam
         this.video = if (video || mitVideo) videoCapture else null
         this.analyse = analyse
@@ -986,7 +1020,13 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         belichtungMin = ev.exposureCompensationRange.lower
         belichtungMax = ev.exposureCompensationRange.upper
         belichtungSchritt = ev.exposureCompensationStep.toFloat()
-        if (belichtung != 0 && ev.isExposureCompensationSupported) cam.cameraControl.setExposureCompensationIndex(belichtung)
+        // HDR+: der Puffer liegt 1 EV unter der Belichtung (Lichter bleiben), der Sucher hellt im GL-Schritt um 1 EV auf
+        val hdrMinus = if (hdrPlusAktiv && belichtungSchritt > 0f) (1f / belichtungSchritt).roundToInt() else 0
+        glasProzessor.verstaerkung = if (hdrMinus > 0) 1.3703f else 1f
+        if ((belichtung != 0 || hdrMinus != 0) && ev.isExposureCompensationSupported) {
+            cam.cameraControl.setExposureCompensationIndex((belichtung - hdrMinus).coerceIn(belichtungMin, belichtungMax))
+        }
+        Log.i(TEMPO, "HDR+: ${if (hdrPlusAktiv) "an, Puffer ${analyse?.resolutionInfo?.resolution}, −$hdrMinus Stufen" else "aus"}")
         zoom = zielZoom.coerceIn(zoomMin, zoomMax)
         cam.cameraControl.setZoomRatio(zoom)
         zielZoom = 1f
@@ -1144,6 +1184,43 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     }
 
     /**
+     * HDR+ (f0faeb77): nimmt den Bildpuffer beim Tipp an sich – der Auslöser ist sofort frei –, verrechnet im
+     * Hintergrund (HdrPlus) und sichert. Ist der Puffer gerade leer (eben gebunden, eben ausgelöst), wird kurz gewartet.
+     */
+    private fun hdrPlusFoto(versuch: Int = 0) {
+        val ausgeloest = System.currentTimeMillis()
+        val bilder = hdrPuffer.nehmen()
+        if (bilder.size < 2 && versuch < 6) {
+            bilder.forEach { it.close() }
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ hdrPlusFoto(versuch + 1) }, 60)
+            return
+        }
+        if (bilder.isEmpty()) { Log.w(TEMPO, "HDR+: Puffer leer"); return }
+        Log.i(TEMPO, "HDR+: Auslöser, ${bilder.size} Bilder (Versuch $versuch)")
+        rueckmeldung()
+        vorschau.bitmap?.let { b ->
+            val s = 192f / minOf(b.width, b.height)
+            letzte = Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true)
+        }
+        val zuschnitt = bilder.last().cropRect.takeIf { it.width() < bilder.last().width || it.height() < bilder.last().height }
+        rechnet++
+        rechenArbeiter.execute {
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            val ergebnis = runCatching { HdrPlus.verrechnen(bilder, zuschnitt) }.onFailure { Log.w(TAG, "HDR+", it) }.getOrNull()
+            if (ergebnis != null) {
+                val jpeg = java.io.ByteArrayOutputStream().also { ergebnis.bild.compress(Bitmap.CompressFormat.JPEG, 95, it); ergebnis.bild.recycle() }.toByteArray()
+                val t1 = android.os.SystemClock.elapsedRealtime()
+                sichern(jpeg, jpeg, ergebnis.drehung, ausgeloest)
+                Log.i(TEMPO, "HDR+: Datei nach ${android.os.SystemClock.elapsedRealtime() - t0} ms (Kodieren bis ${t1 - t0} ms)")
+            } else {
+                haupt.execute { fehler = "HDR+ nicht verrechnet" }
+            }
+            ladeLetzte()
+            haupt.execute { rechnet = (rechnet - 1).coerceAtLeast(0) }
+        }
+    }
+
+    /**
      * Porträt liefert auf manchen Geräten mit dem Weitwinkelstrom keine Bilder (Olaf am g84, 0.8.24: „als du die
      * tiefe offen hattest wurde das kamerabild nicht mehr aktualisiert“). Kommen 3 s nach dem Binden keine Sucherbilder
      * an, erst ohne Weitwinkel neu binden, dann Porträt ganz abschalten und zurück zu Foto.
@@ -1199,6 +1276,11 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 }.toString(),
             )
             if (einstellungen.ortsangabe) ort()?.let { exif.setGpsInfo(it) }
+            // Aus dem YUV-Puffer (HDR+) gibt es kein Kamera-EXIF: wenigstens Hersteller und Modell wie bei Fotos
+            if (exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_MAKE) == null) {
+                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_MAKE, android.os.Build.MANUFACTURER)
+                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_MODEL, android.os.Build.MODEL)
+            }
             exif.saveAttributes()
             zwischen.readBytes()
         }.onFailure { Log.w(TAG, "EXIF", it) }.getOrNull() ?: jpeg

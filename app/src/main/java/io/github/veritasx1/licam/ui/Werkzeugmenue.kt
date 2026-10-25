@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -102,10 +103,14 @@ fun Werkzeugmenue(
         )
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        AnimatedVisibility(
-            offen,
-            enter = slideInVertically(tween(220)) { it / 3 } + fadeIn(tween(220)),
-            exit = slideOutVertically(tween(180)) { it / 3 } + fadeOut(tween(180)),
+        // Das Blatt bleibt zusammengesetzt und wird nur ein- und ausgeblendet (Michelle 0.8.26: jedes Öffnen baute alle
+        // Glasknöpfe samt Pinseln neu auf, Menü 23 % Ruckler, Slow UI 52). Zu = Größe 0, dann fängt es keine Tipps.
+        val sichtbar by androidx.compose.animation.core.animateFloatAsState(if (offen) 1f else 0f, tween(if (offen) 220 else 180), label = "blatt")
+        val zu by remember(offen) { androidx.compose.runtime.derivedStateOf { !offen && sichtbar == 0f } }
+        Box(
+            Modifier
+                .then(if (zu) Modifier.size(0.dp) else Modifier)
+                .graphicsLayer { alpha = sichtbar; translationY = (1f - sichtbar) * size.height / 3f },
         ) {
             Column(
                 Modifier

@@ -60,6 +60,9 @@ class GlasProzessor : SurfaceProcessor {
     /** Stil (K11) als Farbmatrix für den ganzen Sucher; vorher RenderEffect auf der TextureView. */
     @Volatile private var stil: FloatArray? = null
 
+    /** Aufhellung des Sucherbilds (HDR+: der Strom ist unterbelichtet, der Sucher soll normal aussehen). */
+    @Volatile var verstaerkung = 1f
+
     /** [matrix]: android.graphics.ColorMatrix (4 × 5, Versatz 0–255) oder null = unverändert. */
     fun setzeStil(matrix: FloatArray?) { stil = matrix }
 
@@ -233,7 +236,9 @@ class GlasProzessor : SurfaceProcessor {
         val farbe = if (m == null || m.size < 20) EINHEIT else floatArrayOf(
             m[0], m[5], m[10], m[15], m[1], m[6], m[11], m[16], m[2], m[7], m[12], m[17], m[3], m[8], m[13], m[18],
         )
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(p, "uFarbe"), 1, false, farbe, 0)
+        val k = verstaerkung
+        val farbeK = if (k == 1f) farbe else FloatArray(16) { i -> if (i % 4 == 3 && i < 12) farbe[i] else farbe[i] * (if (i >= 12) 1f else k) }
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(p, "uFarbe"), 1, false, farbeK, 0)
         if (m == null || m.size < 20) GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uVersatz"), 0f, 0f, 0f, 0f)
         else GLES20.glUniform4f(GLES20.glGetUniformLocation(p, "uVersatz"), m[4] / 255f, m[9] / 255f, m[14] / 255f, m[19] / 255f)
     }

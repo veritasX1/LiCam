@@ -878,7 +878,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             val hoehe = if (verhaeltnis == AspectRatio.RATIO_16_9) breite * 9 / 16 else breite * 3 / 4
             ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_BLOCK_PRODUCER)
-                .setImageQueueDepth(6)
+                .setImageQueueDepth(10)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                 .setResolutionSelector(
                     ResolutionSelector.Builder()

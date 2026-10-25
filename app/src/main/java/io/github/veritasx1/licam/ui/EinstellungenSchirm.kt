@@ -79,6 +79,7 @@ fun EinstellungenSchirm(einstellungen: Einstellungen, zurueck: () -> Unit, ortEr
                 SchalterZeile(stringResource(R.string.settings_grid), einstellungen.raster, dunkel) { einstellungen.raster = it }
                 Trenner(dunkel)
                 SchalterZeile(stringResource(R.string.settings_level), einstellungen.wasserwaage, dunkel) { einstellungen.wasserwaage = it }
+                SchalterZeile(stringResource(R.string.settings_spatial), einstellungen.raeumlich, dunkel) { einstellungen.raeumlich = it }
                 Trenner(dunkel)
                 SchalterZeile(stringResource(R.string.settings_mirror), einstellungen.frontSpiegeln, dunkel) { einstellungen.frontSpiegeln = it }
             }

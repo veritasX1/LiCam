@@ -61,6 +61,7 @@
     <string name="settings_composition">Komposition</string>
     <string name="settings_grid">Raster</string>
     <string name="settings_level">Wasserwaage</string>
+    <string name="settings_spatial">Räumliche Szene</string>
     <string name="settings_mirror">Frontkamera spiegeln</string>
     <string name="settings_preserve">Einstellungen beibehalten</string>
     <string name="settings_preserve_mode">Kameramodus</string>

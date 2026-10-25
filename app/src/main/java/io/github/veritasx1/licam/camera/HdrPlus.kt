@@ -25,7 +25,8 @@ import kotlin.math.roundToInt
  * Rechnet in einem GPU-Durchgang direkt aus YUV; gibt null zurück, wenn etwas nicht geht.
  */
 object HdrPlus {
-    private const val KLEIN = 512
+    /** Kleine Auflösung für Ausrichtung, Schärfe und Gewichte (Michelle 0.8.27: mit 512 dauerte das Ausrichten 1,8–4,9 s). */
+    private const val KLEIN = 256
 
     class Ergebnis(val bild: Bitmap, val drehung: Int)
 
@@ -52,9 +53,12 @@ object HdrPlus {
         val t1 = android.os.SystemClock.elapsedRealtime()
         // Referenz: das schärfste Bild (Summe der Gradienten im kleinen Bild)
         val ref = rahmen.indices.maxByOrNull { schaerfe(rahmen[it].klein, kb, kh) } ?: 0
+        // je Bild parallel
         val versatz = rahmen.indices.map { i ->
-            if (i == ref) 0 to 0 else suche(rahmen[ref].klein, rahmen[i].klein, kb, kh).let { (dx, dy) -> (dx * faktor).roundToInt() to (dy * faktor).roundToInt() }
-        }
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                if (i == ref) 0 to 0 else suche(rahmen[ref].klein, rahmen[i].klein, kb, kh).let { (dx, dy) -> (dx * faktor).roundToInt() to (dy * faktor).roundToInt() }
+            }
+        }.map { it.get() }
         val gewichte = gewichte(rahmen[ref].klein, kb, kh)
         val t2 = android.os.SystemClock.elapsedRealtime()
         // Rauschen grob aus der Referenz (Median der Absolutdifferenz benachbarter Punkte)
@@ -91,11 +95,24 @@ object HdrPlus {
         val uv = ByteBuffer.allocateDirect(ub * uh * 2)
         val u = pu.buffer
         val v = pv.buffer
-        for (r in 0 until uh) for (c in 0 until ub) {
-            val iu = r * pu.rowStride + c * pu.pixelStride
-            val iv = r * pv.rowStride + c * pv.pixelStride
-            uv.put(if (iu < u.limit()) u.get(iu) else 128.toByte())
-            uv.put(if (iv < v.limit()) v.get(iv) else 128.toByte())
+        val verschraenkt = pu.pixelStride == 2 && pv.pixelStride == 2 && pu.rowStride == pv.rowStride
+        if (verschraenkt && pu.buffer.limit() >= 2) {
+            // NV12-artig: U V U V … liegt schon so im U-Puffer – je Zeile ein Block (Michelle 0.8.27: Punkt für Punkt 0,65–1,3 s)
+            val zeileUV = ByteArray(ub * 2)
+            for (r in 0 until uh) {
+                u.position(r * pu.rowStride)
+                val n = min(ub * 2, u.remaining())
+                u.get(zeileUV, 0, n)
+                if (n < ub * 2) { zeileUV[ub * 2 - 1] = v.get(min(v.limit() - 1, r * pv.rowStride + (ub - 1) * 2)) }
+                uv.put(zeileUV)
+            }
+        } else {
+            for (r in 0 until uh) for (c in 0 until ub) {
+                val iu = r * pu.rowStride + c * pu.pixelStride
+                val iv = r * pv.rowStride + c * pv.pixelStride
+                uv.put(if (iu < u.limit()) u.get(iu) else 128.toByte())
+                uv.put(if (iv < v.limit()) v.get(iv) else 128.toByte())
+            }
         }
         uv.position(0)
         // kleine Helligkeit für Ausrichtung, Schärfe und Gewichte
@@ -132,14 +149,23 @@ object HdrPlus {
         }
         val ka = kanten(a)
         val kb2 = kanten(b)
-        var best = Float.MAX_VALUE
-        var bx = 0; var by = 0
-        val r = 12
-        for (dy in -r..r) for (dx in -r..r) {
+        val r = 8
+        fun kosten(dx: Int, dy: Int, schritt: Int): Float {
             var s = 0f
             var y = r
-            while (y < h - r) { var x = r; while (x < w - r) { s += abs(ka[y * w + x] - kb2[(y + dy) * w + x + dx]); x += 2 }; y += 2 }
-            if (s < best) { best = s; bx = dx; by = dy }
+            while (y < h - r) { var x = r; while (x < w - r) { s += abs(ka[y * w + x] - kb2[(y + dy) * w + x + dx]); x += schritt }; y += schritt }
+            return s
+        }
+        // grob (jeder 2. Versatz, jeder 4. Punkt), dann fein um den besten
+        var best = Float.MAX_VALUE
+        var bx = 0; var by = 0
+        var dy = -r
+        while (dy <= r) { var dx = -r; while (dx <= r) { val s = kosten(dx, dy, 4); if (s < best) { best = s; bx = dx; by = dy }; dx += 2 }; dy += 2 }
+        best = Float.MAX_VALUE
+        val gx = bx; val gy = by
+        for (fy in (gy - 1).coerceAtLeast(-r)..(gy + 1).coerceAtMost(r)) for (fx in (gx - 1).coerceAtLeast(-r)..(gx + 1).coerceAtMost(r)) {
+            val s = kosten(fx, fy, 2)
+            if (s < best) { best = s; bx = fx; by = fy }
         }
         return bx to by
     }

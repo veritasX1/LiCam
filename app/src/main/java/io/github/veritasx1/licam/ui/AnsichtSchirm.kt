@@ -432,7 +432,10 @@ private fun Seite(aufnahme: Aufnahme, aktiv: Boolean, umschalten: () -> Unit, zo
                     }.getOrNull()
                 }
             }
-            bild?.let {
+            // Räumliche Szene für Fotos mit gespeicherter Tiefe (33ba2718), solange nicht gezoomt
+            val raeumlich = remember { raeumlichErlaubt(context, io.github.veritasx1.licam.data.Einstellungen(context).raeumlich) }
+            val szene = aktiv && raeumlich && !vergroessert && RaeumlicheSzene(aufnahme.uri)
+            if (!szene) bild?.let {
                 Image(
                     it.asImageBitmap(), null,
                     Modifier.fillMaxSize().graphicsLayer {

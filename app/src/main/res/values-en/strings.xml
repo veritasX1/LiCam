@@ -60,6 +60,7 @@
     <string name="settings_composition">Composition</string>
     <string name="settings_grid">Grid</string>
     <string name="settings_level">Level</string>
+    <string name="settings_spatial">Spatial Scene</string>
     <string name="settings_mirror">Mirror Front Camera</string>
     <string name="settings_preserve">Preserve Settings</string>
     <string name="settings_preserve_mode">Camera Mode</string>

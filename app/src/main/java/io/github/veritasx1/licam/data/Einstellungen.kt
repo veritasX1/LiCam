@@ -42,6 +42,8 @@ class Einstellungen(context: Context) {
 
     var raster by pref("raster", false)
     var wasserwaage by pref("wasserwaage", false)
+    /** Räumliche Szene für Fotos mit Tiefe (33ba2718), ab Werk an. */
+    var raeumlich by pref("raeumlich", true)
     var frontSpiegeln by pref("front_spiegeln", true)
     var modusBehalten by pref("modus_behalten", false)
     var belichtungBehalten by pref("belichtung_behalten", false)

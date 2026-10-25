@@ -205,7 +205,7 @@ object Portraet {
         val rand = ArrayList<Float>()
         for (y in 0 until h) for (x in 0 until w) if (x < w / 8 || x > w * 7 / 8 || y < h / 8) rand += versatz[y * w + x]
         rand.sort()
-        val fern = rand.getOrElse(rand.size / 2) { 0f }
+        var fern = rand.getOrElse(rand.size / 2) { 0f }
         // Verlässlichkeit: der Blockvergleich ist nur dort eindeutig, wo das Bild ENTLANG der Suchrichtung Struktur hat.
         // Auf glatten Flächen und an Kanten parallel zur Suchrichtung (Aperturproblem) liefert er Zufall bzw. Streifen
         // (Michelle, Tassentest 0.8.57: waagerechte Zeilen an senkrechten Kanten). Solche Stellen sind UNBEKANNT – nicht
@@ -226,7 +226,18 @@ object Portraet {
             val d = versatz[i] - fern
             if (d >= 2f) plus++ else if (d <= -2f) minus++
         }
-        val seite = if (plus >= minus) 1f else -1f
+        val seite = if (g.nahSeite != 0) g.nahSeite.toFloat() else if (plus >= minus) 1f else -1f
+        // Ist die Seite bekannt, ist der Hintergrund das ferne Ende der verlässlichen Versätze (10. Perzentil zur fernen
+        // Seite) statt des Rand-Medians: der zog sich auf nahe Dinge am Rand (Michelle, Einhorn-Paar 88813: rechts der
+        // Tisch +8, links das Regal −1, Median +3 bzw. 7,4 nach der Feinstufe → das Einhorn galt als Hintergrund)
+        if (g.nahSeite != 0) {
+            val verl = ArrayList<Float>()
+            for (i in 0 until w * h) if (stimmig[i] && gradient[i] > 0.35f) verl += versatz[i] * seite
+            if (verl.size > w * h / 50) {
+                verl.sort()
+                fern = verl[verl.size / 10] * seite
+            }
+        }
         android.util.Log.i("LiCam-Tempo", "Porträt: nah = ${if (seite > 0) "+" else "−"} ($plus / $minus), fern ${"%.2f".format(fern)} px")
         val rohNaehe = FloatArray(w * h) { i -> maxOf(0f, (versatz[i] - fern) * seite) }
         val gewicht = FloatArray(w * h) { i ->

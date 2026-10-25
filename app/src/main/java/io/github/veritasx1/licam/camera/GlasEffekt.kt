@@ -132,8 +132,14 @@ class GlasProzessor : SurfaceProcessor {
                 standZeichnen(1f, mischen = false)
                 EGL14.eglSwapBuffers(display, egl)
             }
-            handler.postDelayed(this, 33)
+            handler.postDelayed(this, 16)
         }
+    }
+
+    /** Fortschritt der Bewegung 0…1 seit dem Einfrieren (Unschärfe wächst, leichtes Zoomen; nie ein starres Bild). */
+    private fun standBewegung(): Float {
+        val t = ((android.os.SystemClock.uptimeMillis() - standSeit) / 400f).coerceIn(0f, 1f)
+        return 1f - (1f - t) * (1f - t)
     }
 
     private fun standZeichnen(alpha: Float, mischen: Boolean) {
@@ -148,7 +154,12 @@ class GlasProzessor : SurfaceProcessor {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, standTex)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(stand, "uStand"), 2)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(stand, "uSchritt"), 2.5f / standB, 2.5f / standH)
+        // Olaf: „kurzer weichzeichner und dann kommt das neue bild aus der weichzeichnung rein“ – Unschärfe 1,5 → 5 Texel,
+        // Zoom bis 4 %, laufend während des Wartens
+        val b = standBewegung()
+        val weite = 1.5f + 3.5f * b
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(stand, "uSchritt"), weite / standB, weite / standH)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(stand, "uSkala"), 1f + 0.04f * b)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(stand, "uAlpha"), alpha)
         if (mischen) { GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA) }
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -290,7 +301,9 @@ class GlasProzessor : SurfaceProcessor {
         }
         st.updateTexImage()
         st.getTransformMatrix(stMatrix)
-        if (standPhase == 1) { standPhase = 2; standAusSeit = android.os.SystemClock.uptimeMillis() }
+        // erst ≈ 150 ms nach dem ersten neuen Bild ausblenden: bis dahin schwingt die Belichtung ein (Michelle 0.8.47: das
+        // neue Bild kam zu hell und dunkelte sichtbar ab)
+        if (standPhase == 1) { standPhase = 2; standAusSeit = android.os.SystemClock.uptimeMillis() + 150 }
         val standAlpha = if (standPhase == 2) (1f - (android.os.SystemClock.uptimeMillis() - standAusSeit) / 220f).coerceIn(0f, 1f) else 0f
         if (standPhase == 2 && standAlpha <= 0f) standPhase = 0
         val fs = frontSt
@@ -546,11 +559,13 @@ class GlasProzessor : SurfaceProcessor {
             uniform sampler2D uStand;
             uniform vec2 uSchritt;
             uniform float uAlpha;
+            uniform float uSkala;
             varying vec2 vRoh;
             void main() {
+                vec2 p = 0.5 + (vRoh - 0.5) / uSkala;
                 vec3 c = vec3(0.0);
                 for (int u = -1; u <= 1; u++) for (int w = -1; w <= 1; w++)
-                    c += texture2D(uStand, vRoh + vec2(float(u), float(w)) * uSchritt).rgb;
+                    c += texture2D(uStand, p + vec2(float(u), float(w)) * uSchritt).rgb;
                 gl_FragColor = vec4(c / 9.0, uAlpha);
             }
         """

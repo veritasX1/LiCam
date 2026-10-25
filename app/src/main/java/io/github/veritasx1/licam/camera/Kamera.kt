@@ -772,11 +772,22 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     }
 
     @SuppressLint("MissingPermission")
+    /**
+     * HD ↔ 4K und 30 ↔ 60 betreffen nur die Aufnahme, der Sucher bleibt gleich: nicht sofort neu binden (der Treiber
+     * brauchte dafür bis 2 s, Olaf: „überlegt euch, wie wir die 2s verschleiern können“), sondern beim Start der
+     * Aufnahme – dort verdeckt die Startbewegung das Neubinden. Zeitraffer nutzt die Größe im Sucherstrom: sofort.
+     */
+    fun videoFormatGeaendert() {
+        if (modus == Modus.VIDEO && !nimmtAuf) videoVeraltet = true else neuBinden()
+    }
+    private var videoVeraltet = false
+
     fun videoStart() {
         if (modus == Modus.ZEITRAFFER) {
             if (!nimmtAuf && !verarbeitet) zeitrafferStart()
             return
         }
+        if (videoVeraltet && !nimmtAuf) { videoVeraltet = false; binden() }
         val capture = video ?: return
         if (nimmtAuf || verarbeitet) return
         if (modus == Modus.ZEITRAFFER) {

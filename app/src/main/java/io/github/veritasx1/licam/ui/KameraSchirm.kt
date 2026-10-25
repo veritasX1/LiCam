@@ -390,7 +390,7 @@ private fun KameraInhalt(
                             Modifier.mitLage().clickable {
                                 // wie am iPhone nur HD (1080p) ↔ 4K; 720p gibt es in den Einstellungen (Michelle 0.7.0)
                                 einstellungen.videoQualitaet = if (einstellungen.videoQualitaet == VideoQualitaet.UHD) VideoQualitaet.FHD else VideoQualitaet.UHD
-                                kamera.neuBinden()
+                                kamera.videoFormatGeaendert()
                             }.padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
                             style = weiss,
                         )
@@ -403,7 +403,7 @@ private fun KameraInhalt(
                             Modifier.mitLage().clickable(enabled = kamera.modus == Modus.VIDEO && kamera.kann60) {
                                 einstellungen.video60 = !einstellungen.video60
                                 if (einstellungen.video60 && einstellungen.videoQualitaet == VideoQualitaet.UHD) einstellungen.videoQualitaet = VideoQualitaet.FHD
-                                kamera.neuBinden()
+                                kamera.videoFormatGeaendert()
                             }.padding(start = 4.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
                             style = weiss,
                         )

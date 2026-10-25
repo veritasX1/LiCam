@@ -70,9 +70,11 @@ class Einstellungen(context: Context) {
         get() = prefs.getInt("letzte_belichtung", 0)
         set(value) = prefs.edit().putInt("letzte_belichtung", value).apply()
 
+    // als Compose-Zustand: die Formatkapsel zeigte nach dem Tipp weiter „HD RES“ (Michelle 0.8.47)
+    private val videoQualitaetZustand = mutableStateOf(runCatching { VideoQualitaet.valueOf(prefs.getString("video_qualitaet", null) ?: "") }.getOrDefault(VideoQualitaet.FHD))
     var videoQualitaet: VideoQualitaet
-        get() = runCatching { VideoQualitaet.valueOf(prefs.getString("video_qualitaet", null) ?: "") }.getOrDefault(VideoQualitaet.FHD)
-        set(value) = prefs.edit().putString("video_qualitaet", value.name).apply()
+        get() = videoQualitaetZustand.value
+        set(value) { videoQualitaetZustand.value = value; prefs.edit().putString("video_qualitaet", value.name).apply() }
 
     private val leisten = mutableStateOf(mapOf<Modus, List<Werkzeug>>())
 

@@ -13,23 +13,8 @@ import android.media.MediaActionSound
  * wo das Land den Ton vorschreibt.
  */
 class Ausloeserklick(private val context: Context) {
-    /**
-     * Platzhalter bis zu Olafs eigener Aufnahme (23.10.: „bau den ton erstmal ein … ich werde am wochenende was eigenes
-     * aufnehmen“): sfxengine-Ton, nur in Debug-Builds (src/debug/res/raw, nicht im Repo, Lizenz erlaubt keine
-     * Weitergabe als Einzeldatei). Vorab per SoundPool geladen, damit er ohne Verzögerung beim Drücken kommt. Ohne die
-     * Datei (Release) spielt der synthetische Nachbau.
-     */
-    private val platzhalterId = context.resources.getIdentifier("ausloeser_platzhalter", "raw", context.packageName)
-    private val pool: android.media.SoundPool? = if (platzhalterId == 0) null else android.media.SoundPool.Builder()
-        .setMaxStreams(2)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build(),
-        ).build()
-    private val poolTon = pool?.load(context, platzhalterId, 1) ?: 0
-
+    // Standardton ist der Nachbau – eigenes Werk, frei lizenziert (Olaf 25.10. nach Hörvergleich: „alle gut, su dir was
+    // aus“, Michelle wählt den Nachbau). Der sfxengine-Platzhalter ist aus allen Builds raus.
     // Olaf 23.10.: zuerst Nr. 19 der Auswahlseite, dann „liegt in ~/Downloads, bau ihn nach“ → Nachbau der Vorlage
     private val rate = KlickSynthese.RATE
     private val spur: AudioTrack by lazy { erzeugen() }
@@ -38,10 +23,6 @@ class Ausloeserklick(private val context: Context) {
         val audio = context.getSystemService(AudioManager::class.java)
         val still = audio?.ringerMode != AudioManager.RINGER_MODE_NORMAL
         if (still && !MediaActionSound.mustPlayShutterSound()) return
-        if (pool != null) {
-            pool.play(poolTon, 1f, 1f, 1, 0, 1f)
-            return
-        }
         runCatching {
             spur.stop()
             spur.reloadStaticData()
@@ -50,12 +31,11 @@ class Ausloeserklick(private val context: Context) {
     }
 
     fun freigeben() {
-        pool?.release()
-        if (pool == null) runCatching { spur.release() }
+        runCatching { spur.release() }
     }
 
     private fun erzeugen(): AudioTrack {
-        // Release: synthetischer Nachbau des Platzhalters (bda9d7f7), statt der älteren Pixabay-Vorlage
+        // synthetischer Nachbau (bda9d7f7), statt der älteren Pixabay-Vorlage
         val pcm = KlickSynthese.platzhalterNachbau()
         val track = AudioTrack.Builder()
             .setAudioAttributes(

@@ -98,15 +98,23 @@ object Portraet {
         val versatz = FloatArray(w * h)
         for ((bt, vt) in teile) for (i in 0 until w * h) if (bt[i] < best[i]) { best[i] = bt[i]; versatz[i] = vt[i] }
 
-        // Hintergrund = häufigster Versatz am Bildrand und in den Ecken; Nähe = Abstand davon, Vorzeichen so, dass die
-        // Mitte (meist das Motiv) nah ist
+        // Hintergrund = typischer Versatz am Bildrand (oben und seitlich). Nähe = BETRAG des Abstands davon: ein nahes
+        // Objekt liegt physikalisch immer auf derselben Seite der Unendlich-Verschiebung; die frühere Ausrichtung nach der
+        // Bildmitte kippte die ganze Tiefe, wenn das Motiv klein oder nicht mittig war (Michelle: „falsch herum“)
         val rand = ArrayList<Float>()
         for (y in 0 until h) for (x in 0 until w) if (x < w / 8 || x > w * 7 / 8 || y < h / 8) rand += versatz[y * w + x]
         rand.sort()
         val fern = rand.getOrElse(rand.size / 2) { 0f }
-        val mitte = median(versatz, w, h, w / 2, h / 2, w / 10)
-        val vorzeichen = if (mitte >= fern) 1f else -1f
-        val naehe = FloatArray(w * h) { i -> (vorzeichen * (versatz[i] - fern)).coerceAtLeast(0f) }
+        // Verlässlichkeit: auf strukturlosen Flächen (Wand, Himmel, Tisch) liefert der Blockvergleich Zufall – dort Nähe 0,
+        // der geführte Filter füllt von den Kanten her (Olaf zur Räumlichen Szene: „erkennt zwar kanten, aber die falschen“)
+        val sq = FloatArray(w * h) { a[it] * a[it] }
+        val m1 = a.copyOf(); val m2 = sq
+        val tmp = FloatArray(w * h)
+        kasten(m1, tmp, w, h, block); kasten(m2, tmp, w, h, block)
+        val naehe = FloatArray(w * h) { i ->
+            val varianz = m2[i] - m1[i] * m1[i]
+            if (varianz < 0.08f) 0f else kotlin.math.abs(versatz[i] - fern)
+        }
         val hoechst = naehe.copyOf().also { it.sort() }.let { it[(it.size * 0.98f).toInt().coerceAtMost(it.size - 1)] }.coerceAtLeast(1f)
         for (i in naehe.indices) naehe[i] = (naehe[i] / hoechst).coerceIn(0f, 1f)
 

@@ -124,6 +124,11 @@ class MainActivity : ComponentActivity() {
 
     private fun kameraStarten() {
         if (kamera != null) return
+        // Probe für zwei Kameras zugleich (K16/K17): statt CameraX zwei Camera2-Geräte, Ergebnis in LiCam-Doppel
+        intent?.getStringExtra("kameraprobe")?.let { probe ->
+            io.github.veritasx1.licam.camera.Doppelprobe.starten(this, probe.split("+").map { it.trim() }.filter { it.isNotEmpty() })
+            return
+        }
         io.github.veritasx1.licam.camera.Messschalter.lesen(intent)
         kamera = Kamera(this, this, einstellungen).also { it.starten() }
     }

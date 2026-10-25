@@ -61,8 +61,11 @@ object Portraet {
 
         // Weitwinkel: Mittelausschnitt auf das Bildfeld der Hauptkamera, bilinear auf dieselbe Größe. [korr] entzerrt
         // dabei Maßstab und Verzeichnung (siehe [entzerrung]), in halben Bildbreiten je Bildpunkt des Hauptbilds
+        // Höhe aus dem Seitenverhältnis des HAUPTbilds: bei 16:9-Fotos (4080 × 2296) aus dem 4:3-Weitwinkel war sie um
+        // ein Drittel zu groß (Michelles Bildpaar 88783: senkrechter Maßstab 0,277 statt 0,202) – Fehler wachsend zu
+        // beiden Rändern, im Hochformat links und rechts
         val ausB = vollBreite * g.anteil
-        val ausH = vollHoehe * g.anteil
+        val ausH = ausB * h / w
         // Lage des Mittelausschnitts im gespeicherten Teilbild
         val x0 = (vollBreite - ausB) / 2f - ox
         val y0 = (vollHoehe - ausH) / 2f - oy
@@ -96,9 +99,9 @@ object Portraet {
         normieren(b)
         android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung ${korr?.joinToString(" / ") { "%.4f".format(it) } ?: "aus"} in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
 
-        // Blockvergleich entlang der Basislinie, dazu ±2 quer (Ausrichtung nur ungefähr bekannt). Entzerrt reichen ±12
-        // (≈ 20 cm Abstand bei 12,8 mm Basislinie; Michelle 0.8.65: Tiefe 1,3 s mit ±20)
-        val reichweite = (w * (if (korr != null) 0.047f else 0.08f)).roundToInt().coerceAtLeast(6)
+        // Blockvergleich entlang der Basislinie, dazu ±quer (Ausrichtung nur ungefähr bekannt); ±20 (Tasse in ≈ 40 cm
+        // hat am Bildpaar 88783 schon 12–13)
+        val reichweite = (w * 0.08f).roundToInt().coerceAtLeast(6)
         val quer = g.quer
         val block = 3   // Fenster 7 × 7
         // Blockvergleich entlang einer Achse (±quer), auf 4 Fäden verteilt (Michelle 0.8.31: 10 s); liefert Bestkosten und

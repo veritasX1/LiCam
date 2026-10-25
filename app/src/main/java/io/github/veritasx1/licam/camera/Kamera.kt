@@ -1438,17 +1438,21 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (weit.brennweite / weit.breite >= haupt.brennweite / haupt.breite) return null
         // Bildfeld der Hauptkamera als Anteil des Weitwinkels (tan der halben Bildwinkel = Sensorbreite / 2f)
         val anteil = ((haupt.breite / haupt.brennweite) / (weit.breite / weit.brennweite)).coerceIn(0.1f, 1f)
-        // Basislinie: LENS_POSE_TRANSLATION in Gerätekoordinaten (x rechts, y oben); bei Sensorlage 90/270 liegen die
-        // Bildachsen quer dazu. Fehlt sie, wird in beide Richtungen gesucht.
+        // Basislinie aus LENS_POSE_TRANSLATION. Am g84 (Sensorlage 90) liegt die Parallaxe entlang (tx, −ty) im
+        // Sensorbild – gemessen an Michelles Bildpaaren 88783/88784 mit SIFT: Tasse 12,7 px (256er Karte) quer zur
+        // früher angenommenen Achse (ty, tx), entlang ihr ≈ 0; die alte Vertauschung suchte also senkrecht zur Parallaxe
+        // (beide Ränder scharf, „stimmig“ nur 31 %). Für 0/180 ist die Lage nicht gemessen: dann beide Achsen rechnen.
         val ph = haupt.pose
         val pw = weit.pose
         val geometrie = if (ph != null && pw != null && ph.size >= 2 && pw.size >= 2) {
             val tx = pw[0] - ph[0]
             val ty = pw[1] - ph[1]
-            val (rx, ry) = if (haupt.lage == 90 || haupt.lage == 270) ty to tx else tx to ty
+            val gemessen = haupt.lage == 90 || haupt.lage == 270
+            val (rx, ry) = tx to -ty
             val l = kotlin.math.sqrt(rx * rx + ry * ry)
-            // quer ±4: die Richtung aus LENS_POSE_TRANSLATION ist nur so gut wie die Werkskalibrierung
-            if (l > 1e-5f) Portraet.Geometrie(anteil, rx / l, ry / l, quer = 4) else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
+            // quer ±2: die Richtung aus LENS_POSE_TRANSLATION ist nur so gut wie die Werkskalibrierung (g84: 6,6°
+            // laut Pose, ≈ 3,4° laut Bildpaar → bei 13 px Versatz ≈ 0,7 px daneben)
+            if (l > 1e-5f) Portraet.Geometrie(anteil, rx / l, ry / l, quer = if (gemessen) 2 else 20) else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
         } else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
         return PortraetKamera(CameraSelector.DEFAULT_BACK_CAMERA, haupt.id, weit.id, geometrie)
     }

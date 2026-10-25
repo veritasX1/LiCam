@@ -21,8 +21,11 @@ object Portraet {
     /** Breite der Tiefenkarte; die Höhe folgt dem Seitenverhältnis des Hauptbilds. */
     const val TIEFE_BREITE = 256
 
-    /** Ergebnis: Nähe 0 (Hintergrund) … 1 (am nächsten) je Punkt der kleinen Karte, dazu die Nähe am Fokuspunkt. */
-    class Tiefe(val breite: Int, val hoehe: Int, val naehe: FloatArray, val fokus: Float)
+    /**
+     * Ergebnis: Nähe 0 (Hintergrund) … 1 (am nächsten) je Punkt der kleinen Karte, dazu die Nähe am Fokuspunkt und die
+     * Schärfezone um ihn (Nähe-Abstand, der noch ganz scharf bleibt) nach vorn und nach hinten.
+     */
+    class Tiefe(val breite: Int, val hoehe: Int, val naehe: FloatArray, val fokus: Float, val zoneVorn: Float = 0.10f, val zoneHinten: Float = 0.06f)
 
     /**
      * Geometrie aus den Kameradaten: welcher Mittelausschnitt des Weitwinkelbilds dem Hauptbild entspricht (Anteil der
@@ -265,7 +268,42 @@ object Portraet {
         val fx = (fokusX * w).roundToInt().coerceIn(0, w - 1)
         val fy = (fokusY * h).roundToInt().coerceIn(0, h - 1)
         val fokus = median(fein, w, h, fx, fy, max(2, w / 24))
-        return Tiefe(w, h, fein, fokus)
+        val (vorn, hinten) = motivSpanne(fein, w, h, fx, fy, fokus)
+        android.util.Log.i("LiCam-Tempo", "Porträt: Schärfezone vorn ${"%.2f".format(vorn)}, hinten ${"%.2f".format(hinten)} (Fokus ${"%.2f".format(fokus)})")
+        return Tiefe(w, h, fein, fokus, vorn, hinten)
+    }
+
+    /**
+     * Schärfezone aus der Tiefenspanne des Motivs (Michelles Recherche Punkt 3; 0.8.63/0.8.71: Kartonfront und das
+     * Steckbild 2 cm vor der Tasse wurden weich): Vom Fokuspunkt aus wächst ein Bereich über stetige Übergänge
+     * (Nachbar höchstens 0,03 anders, insgesamt höchstens 0,35 vom Fokus) – eine schräge Fläche oder ein Ding, das am
+     * Motiv hängt, gehört dazu, ein Sprung zum Hintergrund nicht. Spanne = 2.–98. Perzentil, mit Rand; begrenzt.
+     */
+    internal fun motivSpanne(n: FloatArray, w: Int, h: Int, fx: Int, fy: Int, fokus: Float): Pair<Float, Float> {
+        val drin = BooleanArray(w * h)
+        val stapel = IntArray(w * h)
+        var oben = 0
+        val start = fy * w + fx
+        drin[start] = true; stapel[oben++] = start
+        val werte = ArrayList<Float>()
+        while (oben > 0) {
+            val i = stapel[--oben]
+            werte += n[i]
+            val x = i % w; val y = i / w
+            for (k in 0 until 4) {
+                val xx = x + intArrayOf(1, -1, 0, 0)[k]; val yy = y + intArrayOf(0, 0, 1, -1)[k]
+                if (xx !in 0 until w || yy !in 0 until h) continue
+                val j = yy * w + xx
+                if (drin[j] || abs(n[j] - n[i]) > 0.03f || abs(n[j] - fokus) > 0.35f) continue
+                drin[j] = true; stapel[oben++] = j
+            }
+        }
+        werte.sort()
+        val lo = werte[(werte.size * 0.02f).toInt().coerceAtMost(werte.size - 1)]
+        val hi = werte[(werte.size * 0.98f).toInt().coerceAtMost(werte.size - 1)]
+        val vorn = (hi - fokus + 0.04f).coerceIn(0.10f, 0.35f)
+        val hinten = (fokus - lo + 0.03f).coerceIn(0.06f, 0.25f)
+        return vorn to hinten
     }
 
     /**

@@ -5,7 +5,7 @@ import android.content.Intent
 /**
  * Messschalter für die Bindung im Fotomodus (Michelle 0.8.10: Foto ruckelt auch ohne Glas, Video nicht). Gesetzt per
  * `adb shell am start -n io.github.veritasx1.licam/.MainActivity --ez zsl true --ez glaseffekt false --ef glassigma 2 --ef glassaettigung 1 --ez hochaufloesend false
- * --ei sucherbreite 1440 --ei bildrate 30 --ez portraetsgm false --ez portraetentzerren false --ez portraetfein false --ef makroein 0.92 --ef makroaus 0.5`; ohne Angabe gelten die Werte der App. Nur mit
+ * --ei sucherbreite 1440 --ei bildrate 30 --ez portraetsgm false --ez portraetentzerren true --ez portraetfein false --ef makroein 0.92 --ef makroaus 0.5`; ohne Angabe gelten die Werte der App. Nur mit
  * `am start -S` (beendet die laufende App): sonst holt Android bloß die vorhandene Aufgabe nach vorn, ohne die Extras.
  */
 object Messschalter {
@@ -28,8 +28,12 @@ object Messschalter {
     var portraetStroeme = 0
     /** Porträt-Tiefe mit Semi-Global Matching über 8 Pfade (Michelles Recherche; aus = nur Blockvergleich wie 0.8.64). */
     var portraetSgm = true
-    /** Weitwinkel vor dem Vergleich entzerren (Maßstab + Verzeichnung je Foto geschätzt; aus = wie 0.8.65). */
-    var portraetEntzerren = true
+    /**
+     * Weitwinkel vor dem Vergleich entzerren (Maßstab + Verzeichnung je Foto geschätzt). Ab Werk aus: die Schätzung hält
+     * das Motiv für Hintergrund (Michelle 0.8.71: Maßstab −10 % → rechte Tassenhälfte weich), die Geometrie stimmt laut
+     * SIFT-Messung ohne sie auf 0,6 %.
+     */
+    var portraetEntzerren = false
     /** Feinstufe in doppelter Größe (512 px) um den groben Versatz (aus = nur 256 px wie 0.8.66). */
     var portraetFein = true
     /**

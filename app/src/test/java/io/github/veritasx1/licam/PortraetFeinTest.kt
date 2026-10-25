@@ -26,3 +26,18 @@ class PortraetFeinTest {
         assertEquals(wahr, summe / anzahl, 0.08f)
     }
 }
+
+/** Die Schärfezone wächst über eine schräge Fläche am Motiv, nicht über einen Sprung zum Hintergrund. */
+class PortraetSpanneTest {
+    @Test
+    fun spanneFolgtSchraegerFlaeche() {
+        val w = 64; val h = 48
+        // Hintergrund 0,1; Motiv x 20…44: schräg von 0,6 (links) bis 0,8 (rechts)
+        val n = FloatArray(w * h) { i -> val x = i % w; if (x in 20..44) 0.6f + 0.2f * (x - 20) / 24f else 0.1f }
+        val fokus = n[24 * w + 22]
+        val (vorn, hinten) = Portraet.motivSpanne(n, w, h, 22, 24, fokus)
+        // vorn bis 0,8 (+ Rand), hinten bis 0,6; der Hintergrund (0,1) gehört nicht dazu
+        assertEquals(0.8f - fokus + 0.04f, vorn, 0.02f)
+        assertEquals(0.06f, hinten, 0.02f)
+    }
+}

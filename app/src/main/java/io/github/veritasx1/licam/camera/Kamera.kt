@@ -1539,6 +1539,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         java.io.DataOutputStream(java.io.File(ordner, "$id.tiefe").outputStream().buffered()).use { o ->
                             o.writeInt(tiefe.breite); o.writeInt(tiefe.hoehe); o.writeFloat(tiefe.fokus)
                             tiefe.naehe.forEach { o.writeFloat(it) }
+                            // seit 0.8.72: Schärfezone (ältere Dateien enden hier)
+                            o.writeFloat(tiefe.zoneVorn); o.writeFloat(tiefe.zoneHinten)
                         }
                         // Debug: Weitwinkel-Rohbild und Geometrie zum Auswerten am Rechner (adb exec-out run-as … cat files/tiefe/…)
                         if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && weit != null) {

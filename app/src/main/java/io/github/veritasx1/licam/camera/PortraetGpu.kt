@@ -55,7 +55,7 @@ internal object PortraetGpu {
             val th = tiefe.hoehe
             // Michelle 0.8.62: „eher schwach, verkleinert wirkt das Regal fast scharf“ → größter Kreis bei 0,6 ≈ 2,4 % (vorher 1,5 %)
             val maxR = maxOf(b, h) * (0.006f + 0.03f * staerke.coerceIn(0f, 1f))
-            val vorne = FloatArray(tb * th) { i -> radiusAnteil(tiefe.naehe[i] - tiefe.fokus) }
+            val vorne = FloatArray(tb * th) { i -> radiusAnteil(tiefe.naehe[i] - tiefe.fokus, tiefe.zoneVorn) }
             val weite = (maxR * tb / b).toInt() + 1
             val vorneMax = maxFilter(vorne, tb, th, weite)
             val t = ByteBuffer.allocateDirect(tb * th * 4).order(ByteOrder.nativeOrder())
@@ -97,6 +97,8 @@ internal object PortraetGpu {
             if (!ziel(GLES20.GL_TEXTURE2, tex[2], hb, hh, fbo[0])) return null
             GLES20.glUniform2f(GLES20.glGetUniformLocation(p, "uGroesse"), hb.toFloat(), hh.toFloat())
             GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uFokus"), tiefe.fokus)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uZoneVorn"), tiefe.zoneVorn)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uZoneHinten"), tiefe.zoneHinten)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(p, "uMaxR"), maxR / 2f)
             flaecheZeichnen(p)
 
@@ -125,8 +127,8 @@ internal object PortraetGpu {
     }
 
     /** Anteil am größten Kreis für einen Nähe-Abstand zum Fokus nach vorn – wie kreis() im Shader. */
-    private fun radiusAnteil(d: Float): Float {
-        val t = ((d - 0.10f) / 0.45f).coerceIn(0f, 1f)
+    private fun radiusAnteil(d: Float, zone: Float): Float {
+        val t = ((d - zone) / 0.45f).coerceIn(0f, 1f)
         return t * t * (3 - 2 * t)
     }
 
@@ -174,11 +176,14 @@ internal object PortraetGpu {
     }
 
     // Rampe: nach hinten voll ab Nähe-Abstand 0,35, nach vorn flacher (Michelle 0.8.63: Kartonfront, nur wenig näher als
-    // die Tasse, zu weich) – wie Wadhwa r = κ·max(0, |d − d_fokus| − d∅), vorn mit größerem d∅
+    // die Tasse, zu weich) – wie Wadhwa r = κ·max(0, |d − d_fokus| − d∅); d∅ = Schärfezone aus der Motivspanne
+    // (Portraet.motivSpanne), mindestens 0,10 vorn / 0,06 hinten wie bisher
     private const val KREIS = """
+        uniform float uZoneVorn;
+        uniform float uZoneHinten;
         float kreis(float naehe) {
             float d = naehe - uFokus;
-            return uMaxR * (d > 0.0 ? smoothstep(0.10, 0.55, d) : smoothstep(0.06, 0.35, -d));
+            return uMaxR * (d > 0.0 ? smoothstep(uZoneVorn, uZoneVorn + 0.45, d) : smoothstep(uZoneHinten, uZoneHinten + 0.29, -d));
         }
     """
 
@@ -217,7 +222,7 @@ internal object PortraetGpu {
                 float nq = texture2D(uTiefe, q).r;
                 float rq = kreis(nq);
                 vec3 c = linear(texture2D(uBild, q).rgb);
-                if (nq > n + 0.04 && nq > uFokus + 0.10) {
+                if (nq > n + 0.04 && nq > uFokus + uZoneVorn) {
                     // davor: Flächenanteil seines Kreises, der hier ankommt
                     float w = smoothstep(rr - 1.0, rr + 0.5, rq) * flaeche / max(rq * rq, 0.25);
                     vorne += c * w;

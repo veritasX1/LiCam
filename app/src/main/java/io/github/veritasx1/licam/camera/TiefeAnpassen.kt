@@ -30,7 +30,8 @@ object TiefeAnpassen {
         val original = java.io.File(ord, "$id.jpg").readBytes()
         val tiefe = java.io.DataInputStream(java.io.File(ord, "$id.tiefe").inputStream().buffered()).use { i ->
             val b = i.readInt(); val h = i.readInt(); val f = i.readFloat()
-            Portraet.Tiefe(b, h, FloatArray(b * h) { i.readFloat() }, f)
+            val naehe = FloatArray(b * h) { i.readFloat() }
+            if (i.available() >= 8) Portraet.Tiefe(b, h, naehe, f, i.readFloat(), i.readFloat()) else Portraet.Tiefe(b, h, naehe, f)
         }
         val bild = BitmapFactory.decodeByteArray(original, 0, original.size) ?: return false
         val weich = PortraetGpu.unschaerfen(bild, tiefe, staerke) ?: return false

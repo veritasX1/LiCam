@@ -83,7 +83,6 @@ fun Werkzeugmenue(
     einstellungen: Einstellungen,
     bearbeitenStart: () -> Boolean,
 ) {
-    Neu("Werkzeugmenue")
     var gewaehlt by remember { mutableStateOf<Werkzeug?>(null) }
     // iOS 27 (K8): „Bearbeiten“ – Werkzeug antippen = über dem Rahmen hinzufügen, „–“ = entfernen, je Modus getrennt
     var bearbeiten by remember { mutableStateOf(false) }

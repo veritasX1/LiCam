@@ -86,9 +86,6 @@ class MainActivity : ComponentActivity() {
                         "Modi ${d.supportedModes.joinToString { "${it.modeId}:${it.physicalWidth}×${it.physicalHeight}@${it.refreshRate}" }}")
                 }
         }
-        io.github.veritasx1.licam.ui.beobachteFenster(window.decorView)
-        io.github.veritasx1.licam.ui.beobachteZustaende()
-        io.github.veritasx1.licam.ui.Schreiber.starten()
         // Ab Android 15 wählt das System die Bildrate nach der Kategorie der Views; die 30-fps-Sucheroberfläche zog sonst
         // auf 60 Hz (Michelle 0.8.26, obwohl der Fenstermodus 120 Hz wünscht)
         // (Bildratenkategorie HIGH am ganzen Fenster nahm 0.8.28 zurück: Ruhe 15 → 57 % ruckelnd; nur noch am Sucher)
@@ -150,7 +147,7 @@ class MainActivity : ComponentActivity() {
         }.onFailure { android.util.Log.w("LiCam-Neu", "Fenster-Bildrate", it) }
     }
 
-    private val sucherHalter by lazy { io.github.veritasx1.licam.ui.Sucherrahmen(this) }
+    private val sucherHalter by lazy { android.widget.FrameLayout(this) }
     private var sucherRahmen: android.graphics.Rect? = null
 
     /** Lage des Sucherrahmens im Fenster (von Compose); null = kein Sucher (Einstellungen, Ansicht). Nur bei Änderung. */

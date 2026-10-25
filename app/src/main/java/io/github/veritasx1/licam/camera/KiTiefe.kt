@@ -19,7 +19,19 @@ import java.io.File
  */
 object KiTiefe {
     private const val TAG = "LiCam-Tempo"
-    private val geladen = runCatching { System.loadLibrary("licamki") }.onFailure { Log.w(TAG, "KI-Tiefe: keine native Bibliothek", it) }.isSuccess
+    private val geladen = runCatching {
+        // OpenMP (in ncnn) bindet sich beim ersten parallelen Abschnitt an Kerne; aus einem Pool-Faden von LiCam heraus
+        // brach das mit SIGABRT ab (Michelle 0.8.81: __kmp_affinity_initialize → __kmp_fatal). Die Bindung an die großen
+        // Kerne macht ncnn selbst (set_cpu_powersave), OpenMP soll sich nicht einmischen
+        android.system.Os.setenv("KMP_AFFINITY", "disabled", true)
+        android.system.Os.setenv("KMP_WARNINGS", "0", true)
+        System.loadLibrary("licamki")
+    }.onFailure { Log.w(TAG, "KI-Tiefe: keine native Bibliothek", it) }.isSuccess
+
+    /** Alles Native der KI auf genau einem eigenen Faden – nie im ForkJoinPool (siehe oben). */
+    val faden: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "LiCam-KI") }
+    private fun <T> aufFaden(arbeit: () -> T): T =
+        if (Thread.currentThread().name == "LiCam-KI") arbeit() else faden.submit(java.util.concurrent.Callable { arbeit() }).get()
 
     @JvmStatic private external fun laden(param: String, bin: String): Long
     @JvmStatic private external fun rechnen(zeiger: Long, rgb: FloatArray, groesse: Int, aus: FloatArray): Boolean
@@ -60,15 +72,15 @@ object KiTiefe {
             r.openInputStream(b)!!.use { i -> bin(context).outputStream().use { i.copyTo(it) } }
             groesseDatei(context).writeText("$groesse $stamm")
         }.onFailure { entfernen(context); return "Kopieren fehlgeschlagen: ${it.message}" }
-        // Probe: lädt ncnn das Paar?
-        val z = laden(param(context).path, bin(context).path)
+        // Probe: lädt ncnn das Paar? (auf dem KI-Faden)
+        val z = aufFaden { laden(param(context).path, bin(context).path) }
         if (z == 0L) { entfernen(context); return "Modell lässt sich nicht laden (ncnn)" }
-        freigeben(z)
+        aufFaden { freigeben(z) }
         return null
     }
 
     fun entfernen(context: Context) {
-        synchronized(this) { if (netz != 0L) { freigeben(netz); netz = 0L } }
+        synchronized(this) { if (netz != 0L) { val z = netz; netz = 0L; aufFaden { freigeben(z) } } }
         param(context).delete(); bin(context).delete(); groesseDatei(context).delete()
     }
 
@@ -77,7 +89,9 @@ object KiTiefe {
      * Ergebnis zurück in die Sensorlage gedreht, als Karte in Breite [Portraet.TIEFE_BREITE]. Liefert (Werte, Breite,
      * Höhe) oder null. Auf einem Hintergrundfaden.
      */
-    fun schaetzen(context: Context, jpeg: ByteArray, drehungBild: Int): Triple<FloatArray, Int, Int>? = synchronized(this) {
+    fun schaetzen(context: Context, jpeg: ByteArray, drehungBild: Int): Triple<FloatArray, Int, Int>? = aufFaden { schaetzen0(context, jpeg, drehungBild) }
+
+    private fun schaetzen0(context: Context, jpeg: ByteArray, drehungBild: Int): Triple<FloatArray, Int, Int>? = synchronized(this) {
         if (!vorhanden(context)) return null
         val groesse = runCatching { groesseDatei(context).readText().substringBefore(' ').toInt() }.getOrNull() ?: return null
         if (netz == 0L || netzGroesse != groesse) {

@@ -63,10 +63,13 @@ class LiveGlas(private val prozessor: GlasProzessor) {
         // nicht (Michelle 0.8.35: weiter 60 Hz), vermutlich war die Fläche noch nicht gültig oder wurde neu angelegt
         fun wuenschen() = runCatching {
             if (android.os.Build.VERSION.SDK_INT >= 31 && sv.holder.surface.isValid) {
+                // Michelles Gegenprobe (0.8.36: 120 kam nicht an): die Fläche meldet ehrlich 30 fps als feste Quelle und
+                // erlaubt nur nahtloses Umschalten – dann muss das System für sie nicht auf 60 Hz gehen, der Fenstermodus
+                // (120 Hz, MainActivity) kann gelten
                 android.view.SurfaceControl.Transaction()
-                    .setFrameRate(sv.surfaceControl, hz, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, android.view.Surface.CHANGE_FRAME_RATE_ALWAYS)
+                    .setFrameRate(sv.surfaceControl, 30f, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
                     .apply()
-                android.util.Log.i("LiCam-Neu", "Bildrate $hz an der Sucheroberfläche gewünscht")
+                android.util.Log.i("LiCam-Neu", "Sucheroberfläche: 30 fps feste Quelle, nur nahtlos (Display kann $hz)")
             }
         }.onFailure { android.util.Log.w("LiCam-Neu", "setFrameRate", it) }
         wuenschen()

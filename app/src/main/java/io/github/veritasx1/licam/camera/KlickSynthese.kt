@@ -119,32 +119,42 @@ object KlickSynthese {
      * gemessen (Hülle je 2 ms, Schwerpunkt je Abschnitt), keine Proben übernommen. Heller, mehrteiliger Verschluss ≈ 130 ms:
      * Anschlag, Prellen bei 12/20 ms, Tick, Vorschlag und Hauptschlag bei 48–52 ms, Tick bei 74 ms, Ausklang. Gleiche
      * Rechnung wie ~/Team/Claude/licam/klick_nachbau_sfx.py (Hörprobe licam-klick-nachbau-sfx.wav): Hülle im Mittel
-     * 0,024 daneben, Schwerpunkte je Abschnitt höchstens 9 %.
+     * 0,029 daneben, Schwerpunkte je Abschnitt höchstens 9 %, Körper unter 2 kHz ≈ 14 % (Michelles Gegenmessung:
+     * vorher 1,2 %, Platzhalter 13,6 %), zweiter Anschlag lauter als der erste, zweimal Tiefpass bei 16 kHz.
      */
     fun platzhalterNachbau(): ShortArray {
-        // (Beginn ms, Spitze, Mitte Hz, Güte, Abklingen ms, Dauer ms)
+        // (Beginn ms, Spitze, Mitte Hz, Güte, Abklingen ms, Dauer ms) – Reihenfolge wie im Skript (Zufallsfolge)
         val schlaege = listOf(
-            doubleArrayOf(0.0, 1.00, 7600.0, 0.9, 1.2, 8.0),
-            doubleArrayOf(1.0, 0.32, 4600.0, 1.8, 4.5, 14.0),   // Nachklang des Anschlags, dunkler
-            doubleArrayOf(12.0, 0.45, 6200.0, 1.2, 0.9, 5.0),
-            doubleArrayOf(13.0, 0.20, 4700.0, 2.0, 3.0, 8.0),
-            doubleArrayOf(18.0, 0.20, 4700.0, 1.6, 0.8, 3.0),
-            doubleArrayOf(20.0, 0.45, 4700.0, 1.6, 1.4, 8.0),
-            doubleArrayOf(21.0, 0.22, 3900.0, 2.0, 5.0, 16.0),
-            doubleArrayOf(42.0, 0.15, 6800.0, 1.2, 0.8, 4.0),
+            doubleArrayOf(0.0, 0.81, 10000.0, 0.8, 1.2, 8.0),
+            doubleArrayOf(0.0, 0.3, 1400.0, 1.0, 2.5, 12.0),
+            doubleArrayOf(1.0, 0.08, 750.0, 1.0, 4.0, 14.0),
+            doubleArrayOf(1.0, 0.32, 7000.0, 1.4, 4.5, 14.0),
+            doubleArrayOf(12.0, 0.45, 9500.0, 0.9, 0.9, 5.0),
+            doubleArrayOf(0.0, 0.18, 600.0, 1.0, 3.0, 12.0),
+            doubleArrayOf(12.0, 0.16, 700.0, 1.0, 3.0, 8.0),
+            doubleArrayOf(20.0, 0.2, 700.0, 1.0, 4.0, 12.0),
+            doubleArrayOf(42.0, 0.08, 700.0, 1.0, 3.0, 8.0),
+            doubleArrayOf(50.0, 0.22, 600.0, 1.0, 5.0, 18.0),
+            doubleArrayOf(13.0, 0.2, 6500.0, 1.4, 3.0, 8.0),
+            doubleArrayOf(18.0, 0.2, 4700.0, 1.6, 0.8, 3.0),
+            doubleArrayOf(20.0, 0.45, 8500.0, 0.9, 1.4, 8.0),
+            doubleArrayOf(21.0, 0.22, 5500.0, 1.4, 5.0, 16.0),
+            doubleArrayOf(42.0, 0.15, 10000.0, 0.9, 0.8, 4.0),
             doubleArrayOf(43.0, 0.08, 5600.0, 1.1, 3.0, 6.0),
-            doubleArrayOf(48.0, 0.33, 5800.0, 1.1, 0.7, 3.0),
-            doubleArrayOf(50.0, 0.90, 6000.0, 1.0, 1.6, 8.0),
-            doubleArrayOf(52.0, 0.88, 5600.0, 1.0, 1.8, 8.0),   // zweiter Gipfel des Hauptschlags
-            doubleArrayOf(54.0, 0.20, 3700.0, 2.0, 4.0, 14.0),
+            doubleArrayOf(48.0, 0.33, 9500.0, 0.9, 0.7, 3.0),
+            doubleArrayOf(50.0, 1.0, 10500.0, 0.8, 1.6, 8.0),
+            doubleArrayOf(52.0, 0.98, 9000.0, 0.8, 1.8, 8.0),
+            doubleArrayOf(50.0, 0.34, 1500.0, 1.0, 3.0, 14.0),
+            doubleArrayOf(51.0, 0.1, 850.0, 1.0, 5.0, 18.0),
+            doubleArrayOf(54.0, 0.2, 6000.0, 1.4, 4.0, 14.0),
             doubleArrayOf(74.0, 0.15, 3600.0, 1.6, 1.0, 5.0),
-            doubleArrayOf(75.0, 0.06, 3300.0, 2.0, 4.0, 10.0),
+            doubleArrayOf(75.0, 0.06, 5000.0, 1.4, 4.0, 10.0),
         )
         // (von ms, bis ms, Lautstärke am Anfang, am Ende, Mitte Hz, Güte)
         val baender = listOf(
-            doubleArrayOf(28.0, 42.0, 0.07, 0.04, 6500.0, 0.9),
-            doubleArrayOf(60.0, 74.0, 0.06, 0.04, 3400.0, 1.8),
-            doubleArrayOf(80.0, 132.0, 0.04, 0.005, 3500.0, 1.6),
+            doubleArrayOf(28.0, 42.0, 0.07, 0.04, 9000.0, 0.8),
+            doubleArrayOf(60.0, 74.0, 0.06, 0.04, 5500.0, 1.4),
+            doubleArrayOf(80.0, 110.0, 0.025, 0.0, 3500.0, 1.6),
         )
         val n = (RATE * 0.16).toInt()
         val out = DoubleArray(n)
@@ -168,8 +178,26 @@ object KlickSynthese {
                 if (a + i < n) out[a + i] += (b[2] + (b[3] - b[2]) * anteil) * y[i] / s
             }
         }
-        val s = out.maxOf { abs(it) }.takeIf { it > 0 } ?: 1.0
-        return ShortArray(n) { i -> (out[i] / s * 0.85 * 32767).toInt().toShort() }
+        // zweimal Tiefpass bei 16 kHz gegen Zischen darüber (Michelle: Anteil über 16 kHz)
+        val glatt = tiefpass(tiefpass(out, 16000.0), 16000.0)
+        val s = glatt.maxOf { abs(it) }.takeIf { it > 0 } ?: 1.0
+        return ShortArray(n) { i -> (glatt[i] / s * 0.85 * 32767).toInt().toShort() }
+    }
+
+    /** Tiefpass (RBJ, Güte 0,707) wie tiefpass() im Skript. */
+    private fun tiefpass(x: DoubleArray, f: Double, q: Double = 0.707): DoubleArray {
+        val w = 2 * PI * f / RATE
+        val a = sin(w) / (2 * q)
+        val c = cos(w)
+        val b0 = (1 - c) / 2; val b1 = 1 - c; val b2 = (1 - c) / 2
+        val a0 = 1 + a; val a1 = -2 * c; val a2 = 1 - a
+        val y = DoubleArray(x.size)
+        var x1 = 0.0; var x2 = 0.0; var y1 = 0.0; var y2 = 0.0
+        for (i in x.indices) {
+            val v = (b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0
+            x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v
+        }
+        return y
     }
 
     private data class Sechs(val t: Double, val amp: Double, val f: Double, val q: Double, val tau: Double, val dauer: Double)

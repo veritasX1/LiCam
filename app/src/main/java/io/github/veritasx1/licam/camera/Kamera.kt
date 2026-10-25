@@ -79,7 +79,23 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         set(v) { if (v != doppeltZustand && !nimmtAuf) { doppeltZustand = v; einstellungen.setzeWahr("doppelt", v); binden() } }
     private var doppeltZustand by mutableStateOf(einstellungen.doppeltBehalten && einstellungen.wahr("doppelt", false))
     private val doppeltAktiv get() = doppeltZustand && modus == Modus.VIDEO && !front && frontId != null
-    private var frontId: String? = null
+    @Volatile private var frontId: String? = null
+
+    /** Frontkamera über den CameraManager (ohne CameraX), einmal beim Start auf einem Hintergrundfaden. */
+    private fun frontSuchen() = rechenArbeiter.execute {
+        runCatching {
+            val m = context.getSystemService(android.hardware.camera2.CameraManager::class.java)
+            val id = m.cameraIdList.firstOrNull { i ->
+                val c = m.getCameraCharacteristics(i)
+                c.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) == android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT &&
+                    android.hardware.camera2.CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA !in
+                    (c.get(android.hardware.camera2.CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf())
+            } ?: return@runCatching
+            frontLage = m.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 270
+            frontId = id
+            haupt.execute { kannDoppelt = true; if (doppeltAktiv) binden() }
+        }
+    }
     private var frontLage = 270
     private var frontStrom: FrontStrom? = null
 
@@ -234,6 +250,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     }
 
     fun starten() {
+        frontSuchen()
         lage.enable()
         ProcessCameraProvider.getInstance(context).also { future ->
             future.addListener({
@@ -1235,12 +1252,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
      */
     @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
     private fun doppeltSteuern(p: ProcessCameraProvider) {
-        if (frontId == null) runCatching {
-            val id = androidx.camera.camera2.interop.Camera2CameraInfo.from(p.getCameraInfo(CameraSelector.DEFAULT_FRONT_CAMERA)).cameraId
-            frontLage = context.getSystemService(android.hardware.camera2.CameraManager::class.java).getCameraCharacteristics(id)
-                .get(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 270
-            frontId = id
-        }
+        // Frontkamera wird beim Start im Hintergrund gesucht (frontSuchen) – hier im ersten Moduswechsel kostete das
+        // 821 ms auf dem UI-Faden (Michelles Mitschnitt 0.8.40)
         kannDoppelt = frontId != null
         if (doppeltAktiv) {
             if (frontStrom == null) {

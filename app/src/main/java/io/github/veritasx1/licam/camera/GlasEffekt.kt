@@ -514,15 +514,17 @@ class GlasProzessor : SurfaceProcessor {
                     if (uArten[i] > 0.5) {
                         // Blatt (Werkzeugmenü; Michelle am iPhone, ••• › Blitz): stark weich, wie verkleinert,
                         // Kontrast × 0,25, Helligkeit 191 → 108; Kante scharf, keine Linse
-                        vec2 bx = roh(vec2(uWerte.z * 8.0, 0.0));
-                        vec2 by = roh(vec2(0.0, uWerte.z * 8.0));
+                        // 3 × 3 statt 5 × 5 (Michelle 0.8.40: Menü GPU-gebunden, 90. Perz. 27 ms); bei Kontrast × 0,25
+                        // ist der gröbere Weichzeichner nicht zu sehen
+                        vec2 bx = roh(vec2(uWerte.z * 7.0, 0.0));
+                        vec2 by = roh(vec2(0.0, uWerte.z * 7.0));
                         vec4 s = vec4(0.0);
-                        for (int u = -2; u <= 2; u++) {
-                            for (int w = -2; w <= 2; w++) {
-                                s += hol(vRoh + bx * float(u) * 0.5 + by * float(w) * 0.5);
+                        for (int u = -1; u <= 1; u++) {
+                            for (int w = -1; w <= 1; w++) {
+                                s += hol(vRoh + bx * float(u) + by * float(w));
                             }
                         }
-                        s /= 25.0;
+                        s /= 9.0;
                         // × 0,97: die Tönung der Oberfläche (22 % Schwarz) dunkelt danach noch auf × 0,56 (191 → 108)
                         gl_FragColor = vec4((0.5 + (s.rgb - 0.5) * 0.25) * 0.97, 1.0);
                         return;

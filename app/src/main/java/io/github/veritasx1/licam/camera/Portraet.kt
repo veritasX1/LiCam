@@ -71,7 +71,7 @@ object Portraet {
         val quer = g.quer
         val block = 3   // Fenster 7 × 7
         // Blockvergleich entlang einer Achse (±quer), auf 4 Fäden verteilt (Michelle 0.8.31: 10 s); liefert Bestkosten und Versatz
-        fun suche(rx: Float, ry: Float, quer: Int): Pair<FloatArray, FloatArray> {
+        fun suche(ref: FloatArray, ziel: FloatArray, rx: Float, ry: Float, quer: Int): Pair<FloatArray, FloatArray> {
             val verschiebungen = (-reichweite..reichweite).flatMap { d -> (-quer..quer).map { q -> d to q } }
             val teile = verschiebungen.chunked((verschiebungen.size + 3) / 4).map { teil ->
                 java.util.concurrent.CompletableFuture.supplyAsync {
@@ -86,7 +86,7 @@ object Portraet {
                             val yy = (y + dy).coerceIn(0, h - 1)
                             for (x in 0 until w) {
                                 val xx = (x + dx).coerceIn(0, w - 1)
-                                kosten[y * w + x] = abs(a[y * w + x] - b[yy * w + xx])
+                                kosten[y * w + x] = abs(ref[y * w + x] - ziel[yy * w + xx])
                             }
                         }
                         kasten(kosten, zeile, w, h, block)
@@ -100,14 +100,27 @@ object Portraet {
             for ((bt, vt) in teile) for (i in 0 until w * h) if (bt[i] < best[i]) { best[i] = bt[i]; versatz[i] = vt[i] }
             return best to versatz
         }
-        // Welche Achse ist die Basislinie? Die Kalibrierung (LENS_POSE_TRANSLATION) samt Achsenumrechnung ist am Gerät
-        // nicht belegt – entlang der falschen Achse entstehen Streifen (Michelle 0.8.55: Unschärfe in waagerechten Streifen).
-        // Beide Achsen rechnen, die mit den geringeren mittleren Bestkosten gilt.
-        val (bestA, versA) = suche(g.richtungX, g.richtungY, quer)
-        val (bestB, versB) = suche(-g.richtungY, g.richtungX, quer)
-        val achseA = bestA.average() <= bestB.average()
-        val versatz = if (achseA) versA else versB
-        android.util.Log.i("LiCam-Tempo", "Porträt: Achse ${if (achseA) "laut Kalibrierung" else "quer dazu"} (Kosten ${"%.3f".format(bestA.average())} / ${"%.3f".format(bestB.average())})")
+        // Welche Achse ist die Basislinie? Mit Kalibrierung (g84, Michelles Dump 25.10.: 12,8 mm, 6,6° schräg, gleiche
+        // Drehung, Hauptpunkte mittig) gilt sie; ohne (quer > 4) beide Achsen rechnen, die mit den geringeren Kosten gilt
+        // (Michelle 0.8.55: entlang der falschen Achse entstehen waagerechte Streifen).
+        val (bestA, versA) = suche(a, b, g.richtungX, g.richtungY, quer)
+        val achseA = if (quer <= 4) true else {
+            val (bestB, _) = suche(a, b, -g.richtungY, g.richtungX, quer)
+            bestA.average() <= bestB.average()
+        }
+        val (rx, ry) = if (achseA) g.richtungX to g.richtungY else -g.richtungY to g.richtungX
+        val versatz = if (achseA) versA else suche(a, b, rx, ry, quer).second
+        // Links-rechts-Prüfung: dieselbe Suche vom Weitwinkel aus. Wo beide Richtungen nicht zusammenpassen, sieht nur
+        // eine Kamera die Stelle (Verdeckungsrand neben dem Motiv) oder der Vergleich hat sich verlaufen (Michelle,
+        // Tassentest 0.8.59: rechtes Tassendrittel weich, Schatten über die Kante)
+        val zurueck = suche(b, a, rx, ry, quer).second
+        val stimmig = BooleanArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            val d = versatz[i]
+            val xx = (x + d * rx).roundToInt().coerceIn(0, w - 1); val yy = (y + d * ry).roundToInt().coerceIn(0, h - 1)
+            abs(d + zurueck[yy * w + xx]) <= 1f
+        }
+        android.util.Log.i("LiCam-Tempo", "Porträt: Achse ${if (achseA) "laut Kalibrierung" else "quer dazu"}, stimmig ${"%.0f".format(stimmig.count { it } * 100f / (w * h))} %")
 
         // Hintergrund = typischer Versatz am Bildrand (oben und seitlich). Nähe = BETRAG des Abstands davon: ein nahes
         // Objekt liegt physikalisch immer auf derselben Seite der Unendlich-Verschiebung; die frühere Ausrichtung nach der
@@ -120,7 +133,6 @@ object Portraet {
         // Auf glatten Flächen und an Kanten parallel zur Suchrichtung (Aperturproblem) liefert er Zufall bzw. Streifen
         // (Michelle, Tassentest 0.8.57: waagerechte Zeilen an senkrechten Kanten). Solche Stellen sind UNBEKANNT – nicht
         // Hintergrund (sonst wurden die glatten Kleckse auf der Tasse weich) – und werden aus den Nachbarn gefüllt.
-        val (rx, ry) = if (achseA) g.richtungX to g.richtungY else -g.richtungY to g.richtungX
         val gradient = FloatArray(w * h) { i ->
             val x = i % w; val y = i / w
             val xa = (x + rx * 1.5f).roundToInt().coerceIn(0, w - 1); val ya = (y + ry * 1.5f).roundToInt().coerceIn(0, h - 1)
@@ -129,17 +141,58 @@ object Portraet {
         }
         val tmp = FloatArray(w * h)
         kasten(gradient, tmp, w, h, block)
-        val rohNaehe = FloatArray(w * h) { i -> abs(versatz[i] - fern) }
-        val gewicht = FloatArray(w * h) { i -> if (gradient[i] > 0.35f) 1f else 0f }
-        // Auffüllen per normierter Faltung mit wachsendem Radius: Wert = Σ(Nähe · Gewicht) / Σ Gewicht
+        // Vorzeichen: ein nahes Ding verschiebt sich physikalisch immer zur selben Seite der Unendlich-Verschiebung. Die
+        // Seite ergibt sich aus der Mehrheit der verlässlichen, deutlich versetzten Stellen; Treffer auf der falschen Seite
+        // sind Fehlvergleiche (Wiederholmuster, Verdeckung) und zählen als unbekannt.
+        var plus = 0; var minus = 0
+        for (i in 0 until w * h) if (stimmig[i] && gradient[i] > 0.35f) {
+            val d = versatz[i] - fern
+            if (d >= 2f) plus++ else if (d <= -2f) minus++
+        }
+        val seite = if (plus >= minus) 1f else -1f
+        android.util.Log.i("LiCam-Tempo", "Porträt: nah = ${if (seite > 0) "+" else "−"} ($plus / $minus)")
+        val rohNaehe = FloatArray(w * h) { i -> maxOf(0f, (versatz[i] - fern) * seite) }
+        val gewicht = FloatArray(w * h) { i ->
+            if (gradient[i] > 0.35f && stimmig[i] && (versatz[i] - fern) * seite > -1.5f) 1f else 0f
+        }
+        // Auffüllen per normierter Faltung mit wachsendem Radius, geführt von der Helligkeit des Hauptbilds: Wert =
+        // Σ(Nähe · Gewicht · Ähnlichkeit) / Σ(Gewicht · Ähnlichkeit). Nur ähnlich helle Nachbarn füllen – die weiße Tasse
+        // also von ihren eigenen Kanten her, nicht vom Hintergrund daneben (Michelle 0.8.59: Radius 15 zog Hintergrund rein)
         val naehe = rohNaehe.copyOf()
-        for (r in intArrayOf(3, 7, 15)) {
-            val zaehler = FloatArray(w * h) { naehe[it] * gewicht[it] }
-            val nenner = gewicht.copyOf()
-            kasten(zaehler, tmp, w, h, r); kasten(nenner, tmp, w, h, r)
-            for (i in 0 until w * h) if (gewicht[i] < 1f && nenner[i] > 0.02f) {
-                naehe[i] = zaehler[i] / nenner[i]
-                gewicht[i] = maxOf(gewicht[i], (nenner[i] * 4f).coerceAtMost(0.99f))
+        val aehnlich = FloatArray(256) { k -> val d = k / 64f; kotlin.math.exp(-d * d / (2 * 0.25f * 0.25f)) }
+        // zuletzt (60) ohne Helligkeitsführung, damit keine Stelle leer bleibt
+        for ((r, gefuehrt) in listOf(3 to true, 7 to true, 15 to true, 30 to true, 60 to false)) {
+            val schritt = max(1, r / 4)
+            val altN = naehe.copyOf()
+            val altG = gewicht.copyOf()
+            for (y in 0 until h) for (x in 0 until w) {
+                val i = y * w + x
+                if (altG[i] >= 1f) continue
+                var z = 0f; var n = 0f
+                var j = -r
+                while (j <= r) {
+                    val yy = y + j
+                    if (yy in 0 until h) {
+                        var k = -r
+                        while (k <= r) {
+                            val xx = x + k
+                            if (xx in 0 until w) {
+                                val q = yy * w + xx
+                                val gq = altG[q]
+                                if (gq > 0f) {
+                                    val wq = if (gefuehrt) gq * aehnlich[(abs(a[i] - a[q]) * 64f).toInt().coerceAtMost(255)] else gq
+                                    z += altN[q] * wq; n += wq
+                                }
+                            }
+                            k += schritt
+                        }
+                    }
+                    j += schritt
+                }
+                if (n > 0.05f) {
+                    naehe[i] = z / n
+                    gewicht[i] = maxOf(altG[i], (n / 8f).coerceAtMost(0.99f))
+                }
             }
         }
         val hoechst = naehe.copyOf().also { it.sort() }.let { it[(it.size * 0.98f).toInt().coerceAtMost(it.size - 1)] }.coerceAtLeast(1f)

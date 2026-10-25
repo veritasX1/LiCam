@@ -37,6 +37,7 @@ class LiveGlas(private val prozessor: GlasProzessor) {
     private val flaechen = LinkedHashMap<Any, Triple<RectF, Float, Boolean>>()
     private var vorschau: PreviewView? = null
     private val lage = IntArray(2)
+    private var rateRueckruf = false
     private val umbau = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> anwenden() }
     // Bildwechsel (Foto 4:3 ↔ Video 16:9, Kamerawechsel) ändert die Abbildung Sensor → Vorschau, sobald der Strom läuft
     private val strom = androidx.lifecycle.Observer<PreviewView.StreamState> {
@@ -58,9 +59,25 @@ class LiveGlas(private val prozessor: GlasProzessor) {
             kind?.setRequestedFrameRate(android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
         }
         val sv = kind as? android.view.SurfaceView ?: return
-        runCatching {
-            sv.holder.surface.setFrameRate(hz, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        // Wunsch über SurfaceControl, jedes Mal wenn die Fläche (neu) entsteht – vorher lief setFrameRate, wirkte aber
+        // nicht (Michelle 0.8.35: weiter 60 Hz), vermutlich war die Fläche noch nicht gültig oder wurde neu angelegt
+        fun wuenschen() = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 31 && sv.holder.surface.isValid) {
+                android.view.SurfaceControl.Transaction()
+                    .setFrameRate(sv.surfaceControl, hz, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, android.view.Surface.CHANGE_FRAME_RATE_ALWAYS)
+                    .apply()
+                android.util.Log.i("LiCam-Neu", "Bildrate $hz an der Sucheroberfläche gewünscht")
+            }
         }.onFailure { android.util.Log.w("LiCam-Neu", "setFrameRate", it) }
+        wuenschen()
+        if (!rateRueckruf) {
+            rateRueckruf = true
+            sv.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+                override fun surfaceCreated(h: android.view.SurfaceHolder) { wuenschen() }
+                override fun surfaceChanged(h: android.view.SurfaceHolder, f: Int, b: Int, ht: Int) { wuenschen() }
+                override fun surfaceDestroyed(h: android.view.SurfaceHolder) = Unit
+            })
+        }
     }
 
     fun verbinden(v: PreviewView) {

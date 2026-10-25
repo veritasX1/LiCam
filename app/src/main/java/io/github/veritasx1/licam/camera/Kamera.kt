@@ -74,6 +74,9 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
      * irgendwie verschleiert werden“): bis der Sucher nach dem Start bzw. der Rückkehr Bilder liefert, zeigt die
      * Oberfläche das zuletzt gesicherte Sucherbild weichgezeichnet und blendet dann über.
      */
+    /** Liquid Glass im Kamerastrom (e0ea79a3): Brechung und Unschärfe zeichnet die GPU mit jedem Sucherbild. */
+    val glasProzessor = GlasProzessor()
+
     var startLaeuft by mutableStateOf(true)
         private set
 
@@ -97,9 +100,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             if (it == PreviewView.StreamState.STREAMING) {
                 if (startLaeuft) { startLaeuft = false; ersterStrom?.invoke() }
                 // kurz warten, bis die Belichtung eingeschwungen ist (Michelle 0.8.47: das neue Bild kam zu hell)
-                if (uebergangAktiv) uebergangHandler.postDelayed({ uebergangAktiv = false }, 150)
+                // ohne Glas-Effekt (kein GL-Schritt) ist STREAMING das Zeichen, sonst das erste gezeichnete Bild (s. u.)
+                if (uebergangAktiv && !Messschalter.glaseffekt) uebergangHandler.postDelayed({ uebergangAktiv = false }, 150)
             }
         }
+        // erstes tatsächlich gezeichnetes Bild des neuen Stroms: dann ausblenden (+ 120 ms Einschwingen der Belichtung)
+        glasProzessor.neuerStromBild = { uebergangHandler.post { if (uebergangAktiv) uebergangHandler.postDelayed({ uebergangAktiv = false }, 120) } }
         startUebergang()
     }
 
@@ -128,8 +134,6 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
     }
 
-    /** Liquid Glass im Kamerastrom (e0ea79a3): Brechung und Unschärfe zeichnet die GPU mit jedem Sucherbild. */
-    val glasProzessor = GlasProzessor()
     private val glasEffekt = GlasEffekt(glasProzessor)
     /** Doppelaufnahme (K16): derselbe GL-Schritt auch für die Videoausgabe, damit das Bild im Bild mit aufgenommen wird. */
     private val doppelEffekt = GlasEffekt(glasProzessor, androidx.camera.core.CameraEffect.PREVIEW or androidx.camera.core.CameraEffect.VIDEO_CAPTURE)

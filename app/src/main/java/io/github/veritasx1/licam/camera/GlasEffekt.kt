@@ -87,6 +87,13 @@ class GlasProzessor : SurfaceProcessor {
     private var standAusSeit = 0L
     private var standSeit = 0L
 
+    /**
+     * Meldet das erste tatsächlich gezeichnete Bild eines neuen Eingangs (nach dem Neubinden). STREAMING kam früher, die
+     * SurfaceView zeigte das Bild erst danach – der Übergang blendete über dem leeren Sucher aus (Michelle 0.8.51).
+     */
+    @Volatile var neuerStromBild: (() -> Unit)? = null
+    private var gemeldetFuer: SurfaceTexture? = null
+
     /** Kartendrehung beim Kamerawechsel (wie am iPhone), sonst nur Unschärfe und Zoom. */
     @Volatile private var standDrehen = false
 
@@ -395,6 +402,7 @@ class GlasProzessor : SurfaceProcessor {
             EGL14.eglSwapBuffers(display, egl)
         }
         if (++bildNr % (if (messPunkt != null) 6 else 45) == 0) messen()
+        if (gemeldetFuer !== st) { gemeldetFuer = st; neuerStromBild?.invoke() }
     }
 
     private fun messen() {

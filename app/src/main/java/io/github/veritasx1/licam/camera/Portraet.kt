@@ -70,33 +70,44 @@ object Portraet {
         val reichweite = (w * 0.08f).roundToInt().coerceAtLeast(6)
         val quer = g.quer
         val block = 3   // Fenster 7 × 7
-        // auf 4 Fäden verteilt (Michelle 0.8.31: 10 s), jeder mit eigenem Bestwert; danach zusammengeführt
-        val verschiebungen = (-reichweite..reichweite).flatMap { d -> (-quer..quer).map { q -> d to q } }
-        val teile = verschiebungen.chunked((verschiebungen.size + 3) / 4).map { teil ->
-            java.util.concurrent.CompletableFuture.supplyAsync {
-                val best = FloatArray(w * h) { Float.MAX_VALUE }
-                val vers = FloatArray(w * h)
-                val kosten = FloatArray(w * h)
-                val zeile = FloatArray(w * h)
-                for ((d, q) in teil) {
-                    val dx = (d * g.richtungX - q * g.richtungY).roundToInt()
-                    val dy = (d * g.richtungY + q * g.richtungX).roundToInt()
-                    for (y in 0 until h) {
-                        val yy = (y + dy).coerceIn(0, h - 1)
-                        for (x in 0 until w) {
-                            val xx = (x + dx).coerceIn(0, w - 1)
-                            kosten[y * w + x] = abs(a[y * w + x] - b[yy * w + xx])
+        // Blockvergleich entlang einer Achse (±quer), auf 4 Fäden verteilt (Michelle 0.8.31: 10 s); liefert Bestkosten und Versatz
+        fun suche(rx: Float, ry: Float, quer: Int): Pair<FloatArray, FloatArray> {
+            val verschiebungen = (-reichweite..reichweite).flatMap { d -> (-quer..quer).map { q -> d to q } }
+            val teile = verschiebungen.chunked((verschiebungen.size + 3) / 4).map { teil ->
+                java.util.concurrent.CompletableFuture.supplyAsync {
+                    val best = FloatArray(w * h) { Float.MAX_VALUE }
+                    val vers = FloatArray(w * h)
+                    val kosten = FloatArray(w * h)
+                    val zeile = FloatArray(w * h)
+                    for ((d, q) in teil) {
+                        val dx = (d * rx - q * ry).roundToInt()
+                        val dy = (d * ry + q * rx).roundToInt()
+                        for (y in 0 until h) {
+                            val yy = (y + dy).coerceIn(0, h - 1)
+                            for (x in 0 until w) {
+                                val xx = (x + dx).coerceIn(0, w - 1)
+                                kosten[y * w + x] = abs(a[y * w + x] - b[yy * w + xx])
+                            }
                         }
+                        kasten(kosten, zeile, w, h, block)
+                        for (i in 0 until w * h) if (kosten[i] < best[i]) { best[i] = kosten[i]; vers[i] = d.toFloat() }
                     }
-                    kasten(kosten, zeile, w, h, block)
-                    for (i in 0 until w * h) if (kosten[i] < best[i]) { best[i] = kosten[i]; vers[i] = d.toFloat() }
+                    best to vers
                 }
-                best to vers
-            }
-        }.map { it.get() }
-        val best = FloatArray(w * h) { Float.MAX_VALUE }
-        val versatz = FloatArray(w * h)
-        for ((bt, vt) in teile) for (i in 0 until w * h) if (bt[i] < best[i]) { best[i] = bt[i]; versatz[i] = vt[i] }
+            }.map { it.get() }
+            val best = FloatArray(w * h) { Float.MAX_VALUE }
+            val versatz = FloatArray(w * h)
+            for ((bt, vt) in teile) for (i in 0 until w * h) if (bt[i] < best[i]) { best[i] = bt[i]; versatz[i] = vt[i] }
+            return best to versatz
+        }
+        // Welche Achse ist die Basislinie? Die Kalibrierung (LENS_POSE_TRANSLATION) samt Achsenumrechnung ist am Gerät
+        // nicht belegt – entlang der falschen Achse entstehen Streifen (Michelle 0.8.55: Unschärfe in waagerechten Streifen).
+        // Beide Achsen rechnen, die mit den geringeren mittleren Bestkosten gilt.
+        val (bestA, versA) = suche(g.richtungX, g.richtungY, quer)
+        val (bestB, versB) = suche(-g.richtungY, g.richtungX, quer)
+        val achseA = bestA.average() <= bestB.average()
+        val versatz = if (achseA) versA else versB
+        android.util.Log.i("LiCam-Tempo", "Porträt: Achse ${if (achseA) "laut Kalibrierung" else "quer dazu"} (Kosten ${"%.3f".format(bestA.average())} / ${"%.3f".format(bestB.average())})")
 
         // Hintergrund = typischer Versatz am Bildrand (oben und seitlich). Nähe = BETRAG des Abstands davon: ein nahes
         // Objekt liegt physikalisch immer auf derselben Seite der Unendlich-Verschiebung; die frühere Ausrichtung nach der

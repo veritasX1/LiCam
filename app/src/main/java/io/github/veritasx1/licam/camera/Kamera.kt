@@ -220,6 +220,50 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     var ultraweitFaktor by mutableStateOf<Float?>(null)
         private set
     private var ultraweitSelektor: CameraSelector? = null
+    // ---------- Makro (K13) ----------
+    /** Nah dran (unter der Nahgrenze der Hauptkamera) läuft der Sucher über das Ultraweitwinkel mit 1×-Ausschnitt. */
+    var makro by mutableStateOf(false)
+        private set
+    /** Motiv ist nah genug für Makro – dann zeigt sich die Blume (mit Makrosteuerung). */
+    var makroNah by mutableStateOf(false)
+        private set
+    /** Blume angetippt: kein automatischer Wechsel bis zum nächsten Öffnen der App (wie iOS). */
+    var makroAus by mutableStateOf(false)
+        private set
+    /** Nahgrenzen in Dioptrien (g84: Haupt 10 = 10 cm, Ultraweit 40 = 2,5 cm), 0 = unbekannt bzw. Fixfokus. */
+    private var hauptNahgrenze = 0f
+    private var weitNahgrenze = 0f
+    @Volatile private var makroErlaubt = false
+    @Volatile private var makroGebunden = false
+    @Volatile private var makroSeit = 0L
+    private var nahSeit = 0L
+    private var fernSeit = 0L
+    private var nahGemeldet: Boolean? = null
+    /** Liest den Fokusabstand aus jedem Sucherbild (Kamerafaden) und meldet nur Wechsel an die Oberfläche. */
+    private val makroBeobachter = object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: android.hardware.camera2.CameraCaptureSession,
+            request: android.hardware.camera2.CaptureRequest,
+            result: android.hardware.camera2.TotalCaptureResult,
+        ) {
+            val fd = result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE) ?: return
+            val jetzt = android.os.SystemClock.elapsedRealtime()
+            // nach einem Wechsel erst die neue Kamera scharfstellen lassen
+            if (!makroErlaubt || jetzt - makroSeit < 1200) { nahSeit = 0; fernSeit = 0; nahGemeldet = null; return }
+            // Hauptkamera: am Anschlag der Nahgrenze = Motiv zu nah; Ultraweit: weiter als ≈ 20 cm (1/8 seiner Grenze) = zurück
+            val nah = if (makroGebunden) fd > weitNahgrenze * Messschalter.makroAus else fd >= hauptNahgrenze * Messschalter.makroEin
+            if (nah) { fernSeit = 0; if (nahSeit == 0L) nahSeit = jetzt } else { nahSeit = 0; if (fernSeit == 0L) fernSeit = jetzt }
+            val melden = when {
+                nah && jetzt - nahSeit >= 500 -> true
+                !nah && jetzt - fernSeit >= (if (makroGebunden) 700 else 1000) -> false
+                else -> return
+            }
+            if (melden == nahGemeldet) return
+            nahGemeldet = melden
+            Log.i(TAG, "Makro: ${if (melden) "nah" else "fern"}, Fokus $fd dpt (${if (makroGebunden) "Ultraweit" else "Haupt"})")
+            haupt.execute { makroMelden(melden) }
+        }
+    }
     // ---------- HDR und Nachtmodus (K12) ----------
     /** HDR (ab Werk aus); seit HDR+ (f0faeb77) aus dem Bildpuffer, deshalb bindet ein Wechsel die Kamera neu. */
     var hdr: Boolean
@@ -344,6 +388,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun fortsetzen() {
         if (!abgebunden) return
         abgebunden = false
+        // Blume aus gilt bis zum Verlassen der Kamera (iOS)
+        makroAus = false
         lage.enable()
         binden()
     }
@@ -386,6 +432,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         modus = neu
         einstellungen.letzterModus = neu
         qrText = null
+        // Makro gibt es nur in Foto und Video (iOS); sonst zurück auf die Hauptkamera bei 1×
+        if (makro && neu != Modus.FOTO && neu != Modus.VIDEO) { makro = false; ultraweit = false; zielZoom = 1f }
         spotBeenden(zuruecksetzen = true)
         // Neubinden nicht im Wisch: der Modus wechselt sofort und die Kapsel federt, gebunden wird danach (Michelles
         // Mitschnitt 0.8.39: ein Moduswechsel blockierte den UI-Faden 473 ms im Touch-Handler); schnelles Weiterwischen
@@ -413,12 +461,41 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         wechselLaeuft = true
         front = !front
         ultraweit = false
+        makro = false
         zielZoom = 1f
+        binden()
+    }
+
+    private fun makroMelden(nah: Boolean) {
+        makroNah = nah
+        if (nah && !makro && !makroAus && makroErlaubt && !nimmtAuf) makroWechsel(true)
+        else if (!nah && makro && !nimmtAuf) makroWechsel(false)
+    }
+
+    /** Blume: Makro aus (zurück auf die Hauptkamera) bzw. wieder an. */
+    fun makroUmschalten() {
+        if (nimmtAuf) return
+        makroAus = !makroAus
+        if (makroAus && makro) makroWechsel(false)
+        else if (!makroAus && makroNah && !makro && makroErlaubt) makroWechsel(true)
+    }
+
+    /** Kamera tauschen, Bildausschnitt bleibt (Ultraweit 0,5 → Zoom 2 dort = 1× der Hauptkamera). */
+    private fun makroWechsel(an: Boolean) {
+        val uw = ultraweitFaktor ?: return
+        val wirksam = if (ultraweit) uw * zoom else zoom
+        makro = an
+        ultraweit = an
+        zielZoom = if (an) wirksam / uw else wirksam
+        makroSeit = android.os.SystemClock.elapsedRealtime()
         binden()
     }
 
     /** Zoomstufe antippen: die Stufe des eigenen Ultraweitwinkels wechselt die Kamera, alle anderen zoomen. */
     fun waehleStufe(stufe: Float) {
+        // Makro zeigt schon 1×; jede andere Stufe verlässt Makro
+        if (makro && kotlin.math.abs(stufe - 1f) < 0.01f) return
+        makro = false
         val uw = ultraweitFaktor
         if (uw != null && zoomMin >= 0.95f && kotlin.math.abs(stufe - uw) < 0.01f) {
             if (!ultraweit && !nimmtAuf) {
@@ -463,6 +540,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     fun setzeZoom(wert: Float) {
         val z = wert.coerceIn(zoomMin, zoomMax)
         zoom = z
+        makroPruefen()
         camera?.cameraControl?.setZoomRatio(z)
     }
 
@@ -1079,6 +1157,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         abschnitt("preview")
         val preview = Preview.Builder().setResolutionSelector(sucherAufloesung).apply {
             Messschalter.bildrate.takeIf { it > 0 }?.let { setTargetFrameRate(android.util.Range(it, it)) }
+            // Makro (K13): Fokusabstand jedes Sucherbilds
+            androidx.camera.camera2.interop.Camera2Interop.Extender(this).setSessionCaptureCallback(makroBeobachter)
         }.build().also { it.surfaceProvider = vorschau.surfaceProvider }
         // Fotos in der höchsten Auflösung des Seitenverhältnisses (Michelle 0.6.0: 8 statt 12,5 MP am g84)
         val fotoAufloesung = ResolutionSelector.Builder()
@@ -1261,8 +1341,25 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         zoom = zielZoom.coerceIn(zoomMin, zoomMax)
         cam.cameraControl.setZoomRatio(zoom)
         zielZoom = 1f
+        if (makro && !ultraweit) makro = false
+        makroGebunden = makro
+        makroPruefen()
         gesperrt = false
         if (video && blitz == Blitz.EIN) cam.cameraControl.enableTorch(true)
+    }
+
+    /**
+     * Makro nur, wo das iPhone es auch macht: Foto und Video auf der Rückseite um 1× (24–35 mm), nicht während einer
+     * Aufnahme, und nur wenn das Ultraweitwinkel deutlich näher scharfstellt als die Hauptkamera.
+     */
+    private fun makroPruefen() {
+        val uw = ultraweitFaktor
+        val wirksam = if (ultraweit && uw != null) uw * zoom else zoom
+        if (makro && wirksam !in 0.95f..1.7f) makro = false
+        makroErlaubt = uw != null && hauptNahgrenze > 0f && weitNahgrenze > hauptNahgrenze * 1.5f &&
+            (modus == Modus.FOTO || modus == Modus.VIDEO) && !front && !mitVideo && !nimmtAuf &&
+            (makro || (!ultraweit && wirksam in 0.95f..1.7f))
+        if (!makroErlaubt && !makro) makroNah = false
     }
 
     /**
@@ -1290,6 +1387,13 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         if (kandidat.second < hauptWeite * 1.3f) return
         ultraweitSelektor = kandidat.first.cameraSelector
         ultraweitFaktor = ((hauptWeite / kandidat.second) * 10).roundToInt() / 10f
+        fun nahgrenze(info: androidx.camera.core.CameraInfo) = runCatching {
+            androidx.camera.camera2.interop.Camera2CameraInfo.from(info)
+                .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+        }.getOrNull() ?: 0f
+        hauptNahgrenze = nahgrenze(haupt)
+        weitNahgrenze = nahgrenze(kandidat.first)
+        Log.i(TAG, "Makro: Nahgrenze Haupt $hauptNahgrenze dpt, Ultraweit $weitNahgrenze dpt")
     }
 
     /**

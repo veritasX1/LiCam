@@ -22,7 +22,7 @@ import kotlin.math.sin
 
 /** Eigene Linienzeichnungen im Stil der SF Symbols (nichts von Apple übernommen), auf ein 24er-Raster gezeichnet. */
 enum class Symbol { MOND, MOND_AUS, HDR, STILE, BLITZ, BLITZ_AUS, BLITZ_AUTO, MEHR, WECHSELN, SCHLOSS, TIMER, FORMAT, SONNE, ZAHNRAD, QR, PAUSE, TEILEN, PAPIERKORB, ZURUECK, SCHLIESSEN, HAKEN,
-    HERZ, HERZ_VOLL, INFO, MEDIATHEK, BEARBEITEN, DOPPELT }
+    HERZ, HERZ_VOLL, INFO, MEDIATHEK, BEARBEITEN, DOPPELT, MAKRO, MAKRO_AUS }
 
 /** Strichgewicht je Symbol: Bedienelemente der Kamera Medium, Leisten der Fotoansicht Regular (Michelle, iOS 27). */
 private fun gewicht(symbol: Symbol): li.material.LiSymbolStrich.Gewicht = when (symbol) {
@@ -77,6 +77,28 @@ fun DrawScope.zeichne(symbol: Symbol, farbe: Color) {
             // Doppelaufnahme: großes Bild, kleines Bild oben links darüber
             drawRoundRect(farbe, p(3f, 6f), Size(18f * e, 14f * e), CornerRadius(3f * e), style = strich)
             drawRoundRect(farbe, p(5.5f, 3.5f), Size(7f * e, 9f * e), CornerRadius(2f * e))
+        }
+        Symbol.MAKRO, Symbol.MAKRO_AUS -> {
+            // Makro: Tulpe mit Stiel und Blatt; aus = durchgestrichen
+            val bluete = Path().apply {
+                moveTo(7f * e, 4.5f * e)
+                lineTo(9.5f * e, 7f * e)
+                lineTo(12f * e, 3.5f * e)
+                lineTo(14.5f * e, 7f * e)
+                lineTo(17f * e, 4.5f * e)
+                cubicTo(17.5f * e, 10f * e, 15f * e, 13f * e, 12f * e, 13f * e)
+                cubicTo(9f * e, 13f * e, 6.5f * e, 10f * e, 7f * e, 4.5f * e)
+                close()
+            }
+            drawPath(bluete, farbe, style = strich)
+            drawLine(farbe, p(12f, 13f), p(12f, 21f), strokeWidth = 1.8f * k, cap = StrokeCap.Round)
+            val blatt = Path().apply {
+                moveTo(12f * e, 19.5f * e)
+                cubicTo(10.5f * e, 16.5f * e, 8f * e, 15.5f * e, 5.5f * e, 15.5f * e)
+                cubicTo(6f * e, 18.5f * e, 9f * e, 19.8f * e, 12f * e, 19.5f * e)
+            }
+            drawPath(blatt, farbe, style = strich)
+            if (symbol == Symbol.MAKRO_AUS) drawLine(farbe, p(4f, 3f), p(20f, 21f), strokeWidth = 1.8f * k, cap = StrokeCap.Round)
         }
         Symbol.HDR -> {
             // Kreis halb gefüllt: Helligkeitsumfang

@@ -108,6 +108,9 @@ fun EinstellungenSchirm(einstellungen: Einstellungen, zurueck: () -> Unit, ortEr
                 Trenner(dunkel)
                 SchalterZeile(stringResource(R.string.settings_sound), einstellungen.ausloeserton, dunkel) { einstellungen.ausloeserton = it }
             }
+            Gruppe(null, stringResource(R.string.settings_macro_footer), dunkel) {
+                SchalterZeile(stringResource(R.string.settings_macro), einstellungen.makroSteuerung, dunkel) { einstellungen.makroSteuerung = it }
+            }
             Gruppe(null, stringResource(R.string.settings_location_footer), dunkel) {
                 SchalterZeile(stringResource(R.string.settings_location), einstellungen.ortsangabe, dunkel) {
                     einstellungen.ortsangabe = it

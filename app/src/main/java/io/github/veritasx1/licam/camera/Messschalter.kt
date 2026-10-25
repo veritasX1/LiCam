@@ -5,7 +5,7 @@ import android.content.Intent
 /**
  * Messschalter für die Bindung im Fotomodus (Michelle 0.8.10: Foto ruckelt auch ohne Glas, Video nicht). Gesetzt per
  * `adb shell am start -n io.github.veritasx1.licam/.MainActivity --ez zsl true --ez glaseffekt false --ef glassigma 2 --ef glassaettigung 1 --ez hochaufloesend false
- * --ei sucherbreite 1440 --ei bildrate 30 --ez portraetsgm false`; ohne Angabe gelten die Werte der App.
+ * --ei sucherbreite 1440 --ei bildrate 30 --ez portraetsgm false --ef makroein 0.92 --ef makroaus 0.125`; ohne Angabe gelten die Werte der App.
  */
 object Messschalter {
     /** Zero Shutter Lag aus (Michelle 0.8.11: an 36 % zu späte Sucherbilder, aus 2,8 %; Foto 4080 × 3060, 1,5 statt 1,8 s). */
@@ -27,6 +27,12 @@ object Messschalter {
     var portraetStroeme = 0
     /** Porträt-Tiefe mit Semi-Global Matching über 8 Pfade (Michelles Recherche; aus = nur Blockvergleich wie 0.8.64). */
     var portraetSgm = true
+    /**
+     * Makro (K13): ein ab diesem Anteil der Nahgrenze der Hauptkamera (0,92 × 10 dpt ≈ 11 cm am g84), zurück, wenn das
+     * Ultraweitwinkel weiter als dieser Anteil seiner Nahgrenze scharfstellt (0,125 × 40 dpt = 5 dpt ≈ 20 cm).
+     */
+    var makroEin = 0.92f
+    var makroAus = 0.125f
     var sucherBreite = 0
     var bildrate = 0
 
@@ -41,9 +47,11 @@ object Messschalter {
         if (e.containsKey("portraetstroeme")) portraetStroeme = e.getInt("portraetstroeme")
         if (e.containsKey("portraetsgm")) portraetSgm = e.getBoolean("portraetsgm")
         if (e.containsKey("hochaufloesend")) hochaufloesend = e.getBoolean("hochaufloesend")
+        if (e.containsKey("makroein")) makroEin = e.getFloat("makroein")
+        if (e.containsKey("makroaus")) makroAus = e.getFloat("makroaus")
         if (e.containsKey("sucherbreite")) sucherBreite = e.getInt("sucherbreite")
         if (e.containsKey("bildrate")) bildrate = e.getInt("bildrate")
     }
 
-    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, hdrreihe=$hdrReihe, hdrbreite=$hdrBreite, portraetstroeme=$portraetStroeme, portraetsgm=$portraetSgm, sucherbreite=$sucherBreite, bildrate=$bildrate)"
+    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, hdrreihe=$hdrReihe, hdrbreite=$hdrBreite, portraetstroeme=$portraetStroeme, portraetsgm=$portraetSgm, makroein=$makroEin, makroaus=$makroAus, sucherbreite=$sucherBreite, bildrate=$bildrate)"
 }

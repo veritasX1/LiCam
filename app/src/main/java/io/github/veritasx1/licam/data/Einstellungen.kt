@@ -54,6 +54,8 @@ class Einstellungen(context: Context) {
     var hdrBehalten by pref("hdr_behalten", true)
     var doppeltBehalten by pref("doppelt_behalten", true)
     var qrScannen by pref("qr_scannen", true)
+    /** Makrosteuerung (K13): Blume im Sucher, wenn LiCam nah dran aufs Ultraweitwinkel wechselt; ab Werk an wie iOS. */
+    var makroSteuerung by pref("makro_steuerung", true)
     var lauterFuerSerie by pref("lauter_serie", false)
     // Ort wie bei anderen Kamera-Apps über die Standortberechtigung des Systems (Olaf 25.10.: „jede kamera app fragt nach
     // dem standort um diese daten zu schreiben“) – abgefragt beim ersten Start, Schalter bleibt zum Abschalten

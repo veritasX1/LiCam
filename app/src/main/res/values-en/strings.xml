@@ -76,7 +76,7 @@
     <string name="settings_scan">Scan QR Codes</string>
     <string name="settings_volume">Use Volume Up for Burst</string>
     <string name="settings_location">Location</string>
-    <string name="settings_location_footer">Off by default. When on, new photos get the capture location. LiCam sends nothing; the location only lives in the image file.</string>
+    <string name="settings_location_footer">New photos get the capture location when LiCam may use your location. LiCam sends nothing; the location only lives in the image file.</string>
     <string name="settings_sound">Shutter Sound</string>
     <string name="back">Back</string>
     <string name="viewer_all">All Photos</string>
@@ -106,4 +106,8 @@
     <string name="viewer_info_exposure">Exposure</string>
     <string name="viewer_info_place">Location</string>
     <string name="viewer_info_none">No details</string>
+    <string name="settings_macro">Macro Control</string>
+    <string name="settings_macro_footer">Show Camera control for automatically switching to the Ultra Wide camera to capture macro photos and videos.</string>
+    <string name="macro_on">Macro on</string>
+    <string name="macro_off">Macro off</string>
 </resources>

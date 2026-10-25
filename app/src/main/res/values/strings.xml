@@ -77,7 +77,7 @@
     <string name="settings_scan">QR-Codes scannen</string>
     <string name="settings_volume">„Lauter“ für Serie verwenden</string>
     <string name="settings_location">Ortsangabe</string>
-    <string name="settings_location_footer">Ab Werk aus. Wenn an, bekommen neue Fotos den Aufnahmeort. LiCam sendet nichts, der Ort steht nur in der Bilddatei.</string>
+    <string name="settings_location_footer">Neue Fotos bekommen den Aufnahmeort, wenn LiCam den Standort verwenden darf. LiCam sendet nichts, der Ort steht nur in der Bilddatei.</string>
     <string name="settings_sound">Auslöserton</string>
     <string name="back">Zurück</string>
     <string name="viewer_all">Alle Fotos</string>
@@ -107,4 +107,8 @@
     <string name="viewer_info_exposure">Belichtung</string>
     <string name="viewer_info_place">Ort</string>
     <string name="viewer_info_none">Keine Angaben</string>
+    <string name="settings_macro">Makrosteuerung</string>
+    <string name="settings_macro_footer">Steuerung für den automatischen Wechsel zur Ultraweitwinkelkamera zum Aufnehmen von Makrofotos und -videos einblenden.</string>
+    <string name="macro_on">Makro ein</string>
+    <string name="macro_off">Makro aus</string>
 </resources>

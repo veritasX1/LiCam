@@ -537,7 +537,27 @@ private fun KameraInhalt(
                     style = TextStyle(color = KameraGelb, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                 )
             }
-            if (!(aufnahmeLaeuft && kamera.modus == Modus.PANO)) Zoomstufen(kamera, z) else Spacer(Modifier.height(38.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (!(aufnahmeLaeuft && kamera.modus == Modus.PANO)) Zoomstufen(kamera, z) else Spacer(Modifier.height(38.dp))
+                // K13 Makro: Blume links neben den Zoomstufen, sobald das Motiv nah genug ist; gelb = Makro an
+                val makroSicht by androidx.compose.animation.core.animateFloatAsState(
+                    if (einstellungen.makroSteuerung && (kamera.makroNah || kamera.makro) && !aufnahmeLaeuft) 1f else 0f, tween(200), label = "makro",
+                )
+                if (makroSicht > 0f) {
+                    val an = kamera.makro && !kamera.makroAus
+                    Knopf(
+                        if (an || !kamera.makroAus) Symbol.MAKRO else Symbol.MAKRO_AUS,
+                        stringResource(if (an) R.string.macro_on else R.string.macro_off),
+                        Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 16.dp)
+                            .graphicsLayer { alpha = makroSicht; scaleX = 0.8f + 0.2f * makroSicht; scaleY = scaleX }
+                            .size(36.dp)
+                            .glas(CircleShape),
+                        farbe = if (an) KameraGelb else Color.White,
+                    ) { kamera.makroUmschalten() }
+                }
+            }
             Spacer(Modifier.height(14.dp))
             // iOS 27 (027ad315, Michelle am iPhone SE 2): Der Auslöser (Ø 55 im Glasring Ø 66) schwebt allein; darunter
             // eine Reihe aus Miniatur (Ø 48 bei 16), breiter Moduskapsel und Kamerawechsel (Ø 44 bei 18,5)

@@ -49,25 +49,45 @@ object Portraet {
         klein.recycle()
         val a = FloatArray(w * h) { i -> val p = px[i]; (0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)) / 255f }
 
-        // Weitwinkel: Mittelausschnitt auf das Bildfeld der Hauptkamera, bilinear auf dieselbe Größe
-        val b = FloatArray(w * h)
+        // Weitwinkel: Mittelausschnitt auf das Bildfeld der Hauptkamera, bilinear auf dieselbe Größe. [korr] entzerrt
+        // dabei Maßstab und Verzeichnung (siehe [entzerrung]), in halben Bildbreiten je Bildpunkt des Hauptbilds
         val ausB = weitBreite * g.anteil
         val ausH = weitHoehe * g.anteil
         val x0 = (weitBreite - ausB) / 2f
         val y0 = (weitHoehe - ausH) / 2f
-        for (y in 0 until h) for (x in 0 until w) {
-            val sx = (x0 + (x + 0.5f) * ausB / w - 0.5f).coerceIn(0f, weitBreite - 1.001f)
-            val sy = (y0 + (y + 0.5f) * ausH / h - 0.5f).coerceIn(0f, weitHoehe - 1.001f)
-            val ix = sx.toInt(); val iy = sy.toInt()
-            val fx = sx - ix; val fy = sy - iy
-            fun l(xx: Int, yy: Int) = (weit[yy * weitZeile + xx].toInt() and 0xFF) / 255f
-            b[y * w + x] = (l(ix, iy) * (1 - fx) + l(ix + 1, iy) * fx) * (1 - fy) + (l(ix, iy + 1) * (1 - fx) + l(ix + 1, iy + 1) * fx) * fy
+        fun weitAbtasten(bw: Int, bh: Int, korr: FloatArray?): FloatArray {
+            val b = FloatArray(bw * bh)
+            val halb = bw / 2f
+            for (y in 0 until bh) for (x in 0 until bw) {
+                var px = x + 0.5f; var py = y + 0.5f
+                if (korr != null) {
+                    val u = (px - bw / 2f) / halb; val v = (py - bh / 2f) / halb
+                    val f = korr[2] + korr[3] * (u * u + v * v)
+                    px += (korr[0] + f * u) * halb; py += (korr[1] + f * v) * halb
+                }
+                val sx = (x0 + px * ausB / bw - 0.5f).coerceIn(0f, weitBreite - 1.001f)
+                val sy = (y0 + py * ausH / bh - 0.5f).coerceIn(0f, weitHoehe - 1.001f)
+                val ix = sx.toInt(); val iy = sy.toInt()
+                val fx = sx - ix; val fy = sy - iy
+                fun l(xx: Int, yy: Int) = (weit[yy * weitZeile + xx].toInt() and 0xFF) / 255f
+                b[y * bw + x] = (l(ix, iy) * (1 - fx) + l(ix + 1, iy) * fx) * (1 - fy) + (l(ix, iy + 1) * (1 - fx) + l(ix + 1, iy + 1) * fx) * fy
+            }
+            return b
         }
         // Helligkeit angleichen (andere Belichtung/Optik): beide auf Mittelwert 0, Streuung 1
-        normieren(a); normieren(b)
+        normieren(a)
+        // Vorlauf in halber Größe: Verzeichnung und Maßstab des Weitwinkels schätzen (das g84 meldet keine Verzeichnung;
+        // Michelle 0.8.65: linkes Viertel über die volle Höhe als „nah“ scharf – der Scheinversatz der Tonnenverzeichnung
+        // zeigt links in die eine, rechts in die andere Richtung)
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val korr = if (Messschalter.portraetEntzerren) entzerrung(a, w, h) { bw, bh -> weitAbtasten(bw, bh, null).also { normieren(it) } } else null
+        val b = weitAbtasten(w, h, korr)
+        normieren(b)
+        android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung ${korr?.joinToString(" / ") { "%.4f".format(it) } ?: "aus"} in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
 
-        // Blockvergleich entlang der Basislinie, dazu ±2 quer (Ausrichtung nur ungefähr bekannt)
-        val reichweite = (w * 0.08f).roundToInt().coerceAtLeast(6)
+        // Blockvergleich entlang der Basislinie, dazu ±2 quer (Ausrichtung nur ungefähr bekannt). Entzerrt reichen ±12
+        // (≈ 20 cm Abstand bei 12,8 mm Basislinie; Michelle 0.8.65: Tiefe 1,3 s mit ±20)
+        val reichweite = (w * (if (korr != null) 0.047f else 0.08f)).roundToInt().coerceAtLeast(6)
         val quer = g.quer
         val block = 3   // Fenster 7 × 7
         // Blockvergleich entlang einer Achse (±quer), auf 4 Fäden verteilt (Michelle 0.8.31: 10 s); liefert Bestkosten und
@@ -224,6 +244,106 @@ object Portraet {
         val fy = (fokusY * h).roundToInt().coerceIn(0, h - 1)
         val fokus = median(fein, w, h, fx, fy, max(2, w / 24))
         return Tiefe(w, h, fein, fokus)
+    }
+
+    /**
+     * Schätzt die Abbildung Hauptbild → Weitwinkel-Ausschnitt jenseits des reinen Mittelausschnitts: Verschiebung
+     * (tx, ty), Maßstab s und radiale Verzeichnung k, in halben Bildbreiten: Versatz = t + (s + k·r²)·(u, v). Dazu ein
+     * 2-D-Blockvergleich in halber Größe an gut strukturierten Stellen, dann robust (Ausreißer und nahe Dinge werden
+     * schrittweise ausgeschlossen) per kleinster Quadrate. Null, wenn zu wenig verlässliche Punkte oder unplausible Werte.
+     */
+    internal fun entzerrung(a: FloatArray, w: Int, h: Int, weit: (Int, Int) -> FloatArray): FloatArray? {
+        val bw = w / 2; val bh = h / 2
+        val ak = FloatArray(bw * bh) { i ->
+            val x = (i % bw) * 2; val y = (i / bw) * 2
+            (a[y * w + x] + a[y * w + x + 1] + a[(y + 1) * w + x] + a[(y + 1) * w + x + 1]) / 4f
+        }
+        val bk = weit(bw, bh)
+        val r = 7
+        val n = 2 * r + 1
+        val tmp = FloatArray(bw * bh)
+        // Kosten je Verschiebung (dx, dy), 5 × 5-Fenster; auf 4 Fäden nach dy
+        val kosten = Array(n * n) { FloatArray(0) }
+        (0 until n).chunked((n + 3) / 4).map { teil ->
+            java.util.concurrent.CompletableFuture.runAsync {
+                val t = FloatArray(bw * bh)
+                for (j in teil) for (k in 0 until n) {
+                    val dy = j - r; val dx = k - r
+                    val c = FloatArray(bw * bh)
+                    for (y in 0 until bh) {
+                        val yy = (y + dy).coerceIn(0, bh - 1)
+                        for (x in 0 until bw) c[y * bw + x] = abs(ak[y * bw + x] - bk[yy * bw + (x + dx).coerceIn(0, bw - 1)])
+                    }
+                    kasten(c, t, bw, bh, 2)
+                    kosten[j * n + k] = c
+                }
+            }
+        }.forEach { it.get() }
+        // Struktur in beiden Richtungen (sonst ist die Verschiebung längs der Kante unbestimmt)
+        val gx = FloatArray(bw * bh) { i -> val x = i % bw; val y = i / bw; abs(ak[y * bw + (x + 1).coerceAtMost(bw - 1)] - ak[y * bw + (x - 1).coerceAtLeast(0)]) }
+        val gy = FloatArray(bw * bh) { i -> val x = i % bw; val y = i / bw; abs(ak[(y + 1).coerceAtMost(bh - 1) * bw + x] - ak[(y - 1).coerceAtLeast(0) * bw + x]) }
+        kasten(gx, tmp, bw, bh, 2); kasten(gy, tmp, bw, bh, 2)
+        val us = ArrayList<Float>(); val vs = ArrayList<Float>(); val dxs = ArrayList<Float>(); val dys = ArrayList<Float>()
+        val halb = bw / 2f
+        for (y in r until bh - r) for (x in r until bw - r) {
+            val i = y * bw + x
+            if (gx[i] < 0.3f || gy[i] < 0.3f) continue
+            var best = 0
+            for (m in 1 until n * n) if (kosten[m][i] < kosten[best][i]) best = m
+            val j = best / n; val k = best % n
+            // am Rand der Suche = verlaufen
+            if (j == 0 || j == n - 1 || k == 0 || k == n - 1) continue
+            // eindeutig: das Minimum muss sich deutlich vom Durchschnitt abheben
+            var summe = 0f
+            for (m in 0 until n * n) summe += kosten[m][i]
+            val c0 = kosten[best][i]
+            if (c0 > 0.6f * summe / (n * n)) continue
+            fun fein(cm: Float, cp: Float): Float { val d = cm - 2 * c0 + cp; return if (d > 1e-6f) ((cm - cp) / (2 * d)).coerceIn(-0.5f, 0.5f) else 0f }
+            val fx = fein(kosten[j * n + k - 1][i], kosten[j * n + k + 1][i])
+            val fy = fein(kosten[(j - 1) * n + k][i], kosten[(j + 1) * n + k][i])
+            us += (x + 0.5f - bw / 2f) / halb; vs += (y + 0.5f - bh / 2f) / halb
+            dxs += (k - r + fx) / halb; dys += (j - r + fy) / halb
+        }
+        val anzahl = us.size
+        if (anzahl < 150) { android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung – nur $anzahl Punkte"); return null }
+        // robuste Anpassung: erst alle, dann nur Punkte nahe am Modell (Grenze schrumpft von 3 auf 1 Bildpunkt)
+        var p = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
+        val dabei = BooleanArray(anzahl) { true }
+        for (grenze in floatArrayOf(Float.MAX_VALUE, 3f, 2f, 1.2f, 1.2f)) {
+            if (grenze < Float.MAX_VALUE) for (q in 0 until anzahl) {
+                val f = p[2] + p[3] * (us[q] * us[q] + vs[q] * vs[q])
+                val ex = dxs[q] - (p[0] + f * us[q]); val ey = dys[q] - (p[1] + f * vs[q])
+                dabei[q] = sqrt(ex * ex + ey * ey) * halb <= grenze
+            }
+            // Normalgleichungen für (tx, ty, s, k): x-Gleichung [1, 0, u, u·r²], y-Gleichung [0, 1, v, v·r²]
+            val m = Array(4) { DoubleArray(5) }
+            for (q in 0 until anzahl) if (dabei[q]) {
+                val u = us[q].toDouble(); val v = vs[q].toDouble(); val rr = u * u + v * v
+                for ((zeile, ziel) in listOf(doubleArrayOf(1.0, 0.0, u, u * rr) to dxs[q].toDouble(), doubleArrayOf(0.0, 1.0, v, v * rr) to dys[q].toDouble())) {
+                    for (i in 0 until 4) { for (j in 0 until 4) m[i][j] += zeile[i] * zeile[j]; m[i][4] += zeile[i] * ziel }
+                }
+            }
+            p = loesen(m) ?: return null
+        }
+        val genutzt = dabei.count { it }
+        android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung aus $genutzt von $anzahl Punkten")
+        if (genutzt < 100 || abs(p[2]) > 0.15 || abs(p[3]) > 0.25 || abs(p[0]) > 0.1 || abs(p[1]) > 0.1) return null
+        return floatArrayOf(p[0].toFloat(), p[1].toFloat(), p[2].toFloat(), p[3].toFloat())
+    }
+
+    /** Gauß mit Pivotsuche für ein 4 × 4-System (letzte Spalte = rechte Seite). */
+    private fun loesen(m: Array<DoubleArray>): DoubleArray? {
+        val n = 4
+        for (c in 0 until n) {
+            val piv = (c until n).maxByOrNull { abs(m[it][c]) }!!
+            if (abs(m[piv][c]) < 1e-9) return null
+            val t = m[c]; m[c] = m[piv]; m[piv] = t
+            for (rr in 0 until n) if (rr != c) {
+                val f = m[rr][c] / m[c][c]
+                for (k in c..n) m[rr][k] -= f * m[c][k]
+            }
+        }
+        return DoubleArray(n) { m[it][n] / m[it][it] }
     }
 
     /**

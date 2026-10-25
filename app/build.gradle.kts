@@ -5,6 +5,8 @@ plugins {
 }
 
 android {
+    // android.util.Log in Unit-Tests (PortraetEntzerrungTest) liefert dann nur Vorgabewerte
+    testOptions { unitTests.isReturnDefaultValues = true }
     namespace = "io.github.veritasx1.licam"
     compileSdk = 36
 

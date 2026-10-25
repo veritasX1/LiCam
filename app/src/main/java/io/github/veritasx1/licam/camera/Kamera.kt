@@ -934,6 +934,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     private fun binden() {
         try {
             abschnitt("binden-anfang")
+            // letztes Sucherbild weichgezeichnet stehen lassen, bis der neue Strom läuft (21eee3a7)
+            if (camera != null) glasProzessor.standbildMerken()
             binden0()
         } finally {
             abschnitt(null)

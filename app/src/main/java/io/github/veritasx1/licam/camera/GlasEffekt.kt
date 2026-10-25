@@ -74,6 +74,88 @@ class GlasProzessor : SurfaceProcessor {
     /** Stil (K11) als Farbmatrix für den ganzen Sucher; vorher RenderEffect auf der TextureView. */
     @Volatile private var stil: FloatArray? = null
 
+    // ---------- Standbild beim Neubinden (21eee3a7, Olaf: „wenn ich die auflösung ändere braucht das umschalten zu lange“) ----------
+    // Der Treiber braucht für eine neue Sitzung ≈ 0,3–0,5 s. Wie am iPhone bleibt so lange das letzte Bild weichgezeichnet
+    // stehen und blendet dann über das neue Livebild aus.
+    private var standTex = 0
+    private var standFbo = 0
+    private var standB = 0
+    private var standH = 0
+    private var stand = 0
+    /** 0 = aus, 1 = wartet auf das erste Bild des neuen Stroms, 2 = blendet aus (seit [standAusSeit]). */
+    private var standPhase = 0
+    private var standAusSeit = 0L
+    private var standSeit = 0L
+
+    /** Vor dem Neubinden: das letzte Sucherbild einfrieren. */
+    fun standbildMerken() = handler.post {
+        val aus = ausgaben.entries.firstOrNull { (it.key.targets and CameraEffect.PREVIEW) != 0 } ?: return@post
+        if (eingang == null || durch == 0) return@post
+        if (stand == 0) stand = programm(ECKEN, STANDBILD)
+        if (stand == 0) return@post
+        val b = (aus.key.size.width / 4).coerceAtLeast(16)
+        val h = (aus.key.size.height / 4).coerceAtLeast(16)
+        if (!EGL14.eglMakeCurrent(display, leer, leer, kontext)) return@post
+        if (standTex == 0 || b != standB || h != standH) {
+            val t = IntArray(1); GLES20.glGenTextures(1, t, 0); standTex = t[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, standTex)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, b, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            val f = IntArray(1); GLES20.glGenFramebuffers(1, f, 0); standFbo = f[0]
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, standFbo)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, standTex, 0)
+            standB = b; standH = h
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, standFbo)
+        GLES20.glViewport(0, 0, b, h)
+        GLES20.glUseProgram(durch)
+        viereck(durch)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        standPhase = 1
+        standSeit = android.os.SystemClock.uptimeMillis()
+        handler.post(standZeigen)
+    }
+
+    /** Solange der neue Strom noch kein Bild hat: das Standbild in alle Ausgaben, alle 33 ms (auch in neu angelegte). */
+    private val standZeigen: Runnable = object : Runnable {
+        override fun run() {
+            if (standPhase != 1) return
+            // Sicherung: kommt binnen 3 s kein neuer Strom, nicht ewig das Standbild zeigen
+            if (android.os.SystemClock.uptimeMillis() - standSeit > 3000) { standPhase = 0; return }
+            for ((ausgabe, egl) in ausgaben) {
+                if (!EGL14.eglMakeCurrent(display, egl, egl, kontext)) continue
+                GLES20.glViewport(0, 0, ausgabe.size.width, ausgabe.size.height)
+                standZeichnen(1f, mischen = false)
+                EGL14.eglSwapBuffers(display, egl)
+            }
+            handler.postDelayed(this, 33)
+        }
+    }
+
+    private fun standZeichnen(alpha: Float, mischen: Boolean) {
+        GLES20.glUseProgram(stand)
+        val ort = GLES20.glGetAttribLocation(stand, "aOrt")
+        val tex = GLES20.glGetAttribLocation(stand, "aUv")
+        GLES20.glEnableVertexAttribArray(ort)
+        GLES20.glVertexAttribPointer(ort, 2, GLES20.GL_FLOAT, false, 0, ecken)
+        GLES20.glEnableVertexAttribArray(tex)
+        GLES20.glVertexAttribPointer(tex, 2, GLES20.GL_FLOAT, false, 0, uv)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(stand, "uTex"), 1, false, EINHEIT, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, standTex)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(stand, "uStand"), 2)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(stand, "uSchritt"), 2.5f / standB, 2.5f / standH)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(stand, "uAlpha"), alpha)
+        if (mischen) { GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA) }
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        if (mischen) GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    }
+
     // ---------- Doppelaufnahme (K16): Frontkamera als Bild im Bild, in Sucher und Video ----------
     /** Bild im Bild in Pixeln der Vorschau: links, oben, rechts, unten, Eckenradius; null = aus. */
     @Volatile var bildImBild: FloatArray? = null
@@ -208,6 +290,9 @@ class GlasProzessor : SurfaceProcessor {
         }
         st.updateTexImage()
         st.getTransformMatrix(stMatrix)
+        if (standPhase == 1) { standPhase = 2; standAusSeit = android.os.SystemClock.uptimeMillis() }
+        val standAlpha = if (standPhase == 2) (1f - (android.os.SystemClock.uptimeMillis() - standAusSeit) / 220f).coerceIn(0f, 1f) else 0f
+        if (standPhase == 2 && standAlpha <= 0f) standPhase = 0
         val fs = frontSt
         if (fs != null && frontNeu && EGL14.eglMakeCurrent(display, leer, leer, kontext)) {
             frontNeu = false
@@ -281,6 +366,7 @@ class GlasProzessor : SurfaceProcessor {
                 GLES20.glDisable(GLES20.GL_BLEND)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             }
+            if (standAlpha > 0f && stand != 0 && (ausgabe.targets and CameraEffect.PREVIEW) != 0) standZeichnen(standAlpha, mischen = true)
             EGLExt.eglPresentationTimeANDROID(display, egl, st.timestamp)
             EGL14.eglSwapBuffers(display, egl)
         }
@@ -451,6 +537,21 @@ class GlasProzessor : SurfaceProcessor {
                 gl_Position = vec4(aOrt, 0.0, 1.0);
                 vTex = (uTex * vec4(aUv, 0.0, 1.0)).xy;
                 vRoh = aUv;
+            }
+        """
+
+        /** Eingefrorenes Sucherbild, weichgezeichnet (3 × 3 in weitem Abstand), mit Deckkraft zum Ausblenden. */
+        private const val STANDBILD = """
+            precision mediump float;
+            uniform sampler2D uStand;
+            uniform vec2 uSchritt;
+            uniform float uAlpha;
+            varying vec2 vRoh;
+            void main() {
+                vec3 c = vec3(0.0);
+                for (int u = -1; u <= 1; u++) for (int w = -1; w <= 1; w++)
+                    c += texture2D(uStand, vRoh + vec2(float(u), float(w)) * uSchritt).rgb;
+                gl_FragColor = vec4(c / 9.0, uAlpha);
             }
         """
 

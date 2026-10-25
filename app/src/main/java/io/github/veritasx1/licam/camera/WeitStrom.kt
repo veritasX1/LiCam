@@ -21,7 +21,8 @@ import java.util.concurrent.Executor
  * das dem Foto am nächsten liegt.
  */
 class WeitStrom(private val context: Context, private val id: String, private val tiefe: Int = 45) {
-    class Bild(val y: ByteArray, val breite: Int, val hoehe: Int, val zeile: Int, val zeit: Long)
+    /** Helligkeit des Mittelausschnitts ab ([ox], [oy]) in einem Bild der Größe [vollBreite] × [vollHoehe]. */
+    class Bild(val y: ByteArray, val breite: Int, val hoehe: Int, val zeile: Int, val zeit: Long, val ox: Int, val oy: Int, val vollBreite: Int, val vollHoehe: Int)
 
     private val faden = HandlerThread("LiCam-Weit").apply { start() }
     private val handler = Handler(faden.looper)
@@ -43,22 +44,24 @@ class WeitStrom(private val context: Context, private val id: String, private va
         leser = r
         r.setOnImageAvailableListener({ rd ->
             rd.acquireLatestImage()?.use { im ->
-                // halbiert (640 × 480) und 1,5 s lang: das Foto-JPEG kommt erst ≈ 0,8 s nach der Aufnahme an, der
-                // passende Zeitstempel muss dann noch im Puffer sein (Michelle 0.8.31: Paar lag 0,79 s auseinander)
+                // 1,5 s lang: das Foto-JPEG kommt erst ≈ 0,8 s nach der Aufnahme an, der passende Zeitstempel muss dann
+                // noch im Puffer sein (Michelle 0.8.31: Paar lag 0,79 s auseinander). Volle Auflösung, aber nur der
+                // Mittelausschnitt (76 %), den das Hauptbild samt Verzeichnungsrand braucht – vorher halbiert (640 × 480),
+                // dann blieben fürs Hauptbild nur ≈ 424 px Breite (Michelles Recherche: Disparität ist der größte Hebel)
                 val p = im.planes[0]
                 val buf = p.buffer
-                val b = im.width / 2
-                val h = im.height / 2
+                val b = (im.width * 0.76f).toInt() and 1.inv()
+                val h = (im.height * 0.76f).toInt() and 1.inv()
+                val ox = (im.width - b) / 2
+                val oy = (im.height - h) / 2
                 val y = ByteArray(b * h)
-                val zeile = ByteArray(p.rowStride)
                 for (r in 0 until h) {
-                    buf.position(r * 2 * p.rowStride)
-                    buf.get(zeile, 0, minOf(p.rowStride, buf.remaining()))
-                    for (c in 0 until b) y[r * b + c] = zeile[c * 2]
+                    buf.position((oy + r) * p.rowStride + ox)
+                    buf.get(y, r * b, b)
                 }
                 uhr.bild(im.timestamp)
                 synchronized(bilder) {
-                    bilder.addLast(Bild(y, b, h, b, uhr.echt(im.timestamp)))
+                    bilder.addLast(Bild(y, b, h, b, uhr.echt(im.timestamp), ox, oy, im.width, im.height))
                     while (bilder.size > tiefe) bilder.removeFirst()
                 }
                 anzahl++

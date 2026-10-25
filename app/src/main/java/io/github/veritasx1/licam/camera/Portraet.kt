@@ -31,10 +31,14 @@ object Portraet {
     class Geometrie(val anteil: Float, val richtungX: Float, val richtungY: Float, val quer: Int = 2)
 
     /**
-     * [haupt]: JPEG der Hauptkamera (Sensorlage, unrotiert). [weit]: Helligkeit des Weitwinkelbilds (Zeile für Zeile,
-     * [weitBreite] × [weitHoehe], gleiche Sensorlage). [fokusX]/[fokusY]: Fokuspunkt als Anteil 0…1 im Hauptbild.
+     * [haupt]: JPEG der Hauptkamera (Sensorlage, unrotiert). [weit]: Helligkeit eines Ausschnitts des Weitwinkelbilds
+     * (Zeile für Zeile, [weitBreite] × [weitHoehe], ab [ox]/[oy] in einem Bild von [vollBreite] × [vollHoehe], gleiche
+     * Sensorlage). [fokusX]/[fokusY]: Fokuspunkt als Anteil 0…1 im Hauptbild.
      */
-    fun tiefe(haupt: ByteArray, weit: ByteArray, weitBreite: Int, weitHoehe: Int, weitZeile: Int, g: Geometrie, fokusX: Float, fokusY: Float): Tiefe? {
+    fun tiefe(
+        haupt: ByteArray, weit: ByteArray, weitBreite: Int, weitHoehe: Int, weitZeile: Int, g: Geometrie, fokusX: Float, fokusY: Float,
+        ox: Int = 0, oy: Int = 0, vollBreite: Int = weitBreite, vollHoehe: Int = weitHoehe,
+    ): Tiefe? {
         // Hauptbild klein entpacken (8–16-fach), dann auf die Kartenbreite
         val grenzen = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(haupt, 0, haupt.size, grenzen)
@@ -43,18 +47,25 @@ object Portraet {
         val roh = BitmapFactory.decodeByteArray(haupt, 0, haupt.size, BitmapFactory.Options().apply { inSampleSize = probe }) ?: return null
         val w = TIEFE_BREITE
         val h = (TIEFE_BREITE * roh.height / roh.width.toFloat()).roundToInt().coerceAtLeast(8)
-        val klein = Bitmap.createScaledBitmap(roh, w, h, true)
+        fun helligkeit(bw: Int, bh: Int): FloatArray {
+            val klein = Bitmap.createScaledBitmap(roh, bw, bh, true)
+            val px = IntArray(bw * bh).also { klein.getPixels(it, 0, bw, 0, 0, bw, bh) }
+            if (klein !== roh) klein.recycle()
+            return FloatArray(bw * bh) { i -> val p = px[i]; (0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)) / 255f }
+        }
+        val a = helligkeit(w, h)
+        // Feinstufe in doppelter Größe, wenn das Weitwinkel dort noch echte Bildpunkte liefert (≥ 1,5 je Feinpunkt)
+        val mitFein = Messschalter.portraetFein && vollBreite * g.anteil >= 2 * w * 1.5f && roh.width >= 2 * w
+        val aFein = if (mitFein) helligkeit(2 * w, 2 * h).also { normieren(it) } else null
         roh.recycle()
-        val px = IntArray(w * h).also { klein.getPixels(it, 0, w, 0, 0, w, h) }
-        klein.recycle()
-        val a = FloatArray(w * h) { i -> val p = px[i]; (0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)) / 255f }
 
         // Weitwinkel: Mittelausschnitt auf das Bildfeld der Hauptkamera, bilinear auf dieselbe Größe. [korr] entzerrt
         // dabei Maßstab und Verzeichnung (siehe [entzerrung]), in halben Bildbreiten je Bildpunkt des Hauptbilds
-        val ausB = weitBreite * g.anteil
-        val ausH = weitHoehe * g.anteil
-        val x0 = (weitBreite - ausB) / 2f
-        val y0 = (weitHoehe - ausH) / 2f
+        val ausB = vollBreite * g.anteil
+        val ausH = vollHoehe * g.anteil
+        // Lage des Mittelausschnitts im gespeicherten Teilbild
+        val x0 = (vollBreite - ausB) / 2f - ox
+        val y0 = (vollHoehe - ausH) / 2f - oy
         fun weitAbtasten(bw: Int, bh: Int, korr: FloatArray?): FloatArray {
             val b = FloatArray(bw * bh)
             val halb = bw / 2f
@@ -145,6 +156,14 @@ object Portraet {
         }
         val (rx, ry) = if (achseA) g.richtungX to g.richtungY else -g.richtungY to g.richtungX
         val versatz = if (achseA) versA else suche(a, b, rx, ry, quer).second
+        // Feinstufe: in doppelter Größe nur ±2 um den groben Versatz (×2) suchen, Ergebnis je 2 × 2 gemittelt zurück –
+        // doppelte Auflösung der Disparität für einen Bruchteil der Zeit einer vollen Suche
+        if (aFein != null) {
+            val t1 = android.os.SystemClock.elapsedRealtime()
+            val bFein = weitAbtasten(2 * w, 2 * h, korr).also { normieren(it) }
+            verfeinern(aFein, bFein, versatz, w, h, rx, ry)
+            android.util.Log.i("LiCam-Tempo", "Porträt: Feinstufe ${2 * w} px in ${android.os.SystemClock.elapsedRealtime() - t1} ms")
+        }
         // Links-rechts-Prüfung: dieselbe Suche vom Weitwinkel aus. Wo beide Richtungen nicht zusammenpassen, sieht nur
         // eine Kamera die Stelle (Verdeckungsrand neben dem Motiv) oder der Vergleich hat sich verlaufen (Michelle,
         // Tassentest 0.8.59: rechtes Tassendrittel weich, Schatten über die Kante)
@@ -244,6 +263,47 @@ object Portraet {
         val fy = (fokusY * h).roundToInt().coerceIn(0, h - 1)
         val fokus = median(fein, w, h, fx, fy, max(2, w / 24))
         return Tiefe(w, h, fein, fokus)
+    }
+
+    /**
+     * Verfeinert [versatz] (grobe Karte w × h, in groben Bildpunkten) mit der doppelt so großen Bildpaarung [af]/[bf]:
+     * je Feinpunkt Kosten (9 × 9-Fenster) für 2·grob + k, k = −2 … 2, das Weitwinkel bilinear entlang (rx, ry) abgetastet;
+     * Minimum mit Parabel auf Bruchteile, dann je 2 × 2 Feinpunkte gemittelt (halbe Werte = grobe Bildpunkte).
+     */
+    internal fun verfeinern(af: FloatArray, bf: FloatArray, versatz: FloatArray, w: Int, h: Int, rx: Float, ry: Float) {
+        val fw = 2 * w; val fh = 2 * h
+        val n = 5
+        val kosten = Array(n) { FloatArray(fw * fh) }
+        (0 until n).map { ki ->
+            java.util.concurrent.CompletableFuture.runAsync {
+                val c = kosten[ki]
+                val k = ki - n / 2
+                for (y in 0 until fh) for (x in 0 until fw) {
+                    val d = 2f * versatz[(y / 2) * w + x / 2] + k
+                    val sx = (x + d * rx).coerceIn(0f, fw - 1.001f); val sy = (y + d * ry).coerceIn(0f, fh - 1.001f)
+                    val ix = sx.toInt(); val iy = sy.toInt(); val fx = sx - ix; val fy = sy - iy
+                    val o = iy * fw + ix
+                    val wert = (bf[o] * (1 - fx) + bf[o + 1] * fx) * (1 - fy) + (bf[o + fw] * (1 - fx) + bf[o + fw + 1] * fx) * fy
+                    c[y * fw + x] = abs(af[y * fw + x] - wert)
+                }
+                kasten(c, FloatArray(fw * fh), fw, fh, 4)
+            }
+        }.forEach { it.get() }
+        val neu = FloatArray(w * h)
+        for (y in 0 until fh) for (x in 0 until fw) {
+            val i = y * fw + x
+            var bi = 0
+            for (ki in 1 until n) if (kosten[ki][i] < kosten[bi][i]) bi = ki
+            val c0 = kosten[bi][i]
+            var f = 0f
+            if (bi in 1 until n - 1) {
+                val cm = kosten[bi - 1][i]; val cp = kosten[bi + 1][i]
+                val nenner = cm - 2 * c0 + cp
+                if (nenner > 1e-6f) f = ((cm - cp) / (2 * nenner)).coerceIn(-0.5f, 0.5f)
+            }
+            neu[(y / 2) * w + x / 2] += (2f * versatz[(y / 2) * w + x / 2] + bi - n / 2 + f) / 2f / 4f
+        }
+        neu.copyInto(versatz)
     }
 
     /**

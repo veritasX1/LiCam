@@ -1476,7 +1476,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 val wb = kandidat?.takeIf { kotlin.math.abs(it.zeit - zeit) <= 100_000_000L }
                 Log.i(TEMPO, "Porträt: Weitwinkel ${kandidat?.let { "${(it.zeit - zeit) / 1000} µs neben dem Foto${if (wb == null) " – zu weit, verworfen" else ""}" } ?: "fehlt"} (Uhr Haupt ${if (glasProzessor.uhr.bekannt) "abgeglichen" else "roh"})")
                 val weit = wb?.y
-                val masse = intArrayOf(wb?.breite ?: 0, wb?.hoehe ?: 0, wb?.zeile ?: 0)
+                val masse = intArrayOf(wb?.breite ?: 0, wb?.hoehe ?: 0, wb?.zeile ?: 0, wb?.ox ?: 0, wb?.oy ?: 0, wb?.vollBreite ?: 0, wb?.vollHoehe ?: 0)
                 haupt.execute { rechnet++ }
                 rechenArbeiter.execute {
                     val t0 = android.os.SystemClock.elapsedRealtime()
@@ -1488,7 +1488,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         else -> fx to fy
                     }
                     val tiefe = if (weit == null) null else runCatching {
-                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy)
+                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6])
                     }.onFailure { Log.w(TAG, "Porträt-Tiefe", it) }.getOrNull()
                     val t1 = android.os.SystemClock.elapsedRealtime()
                     var fertig: ByteArray = jpeg

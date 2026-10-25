@@ -5,7 +5,7 @@ import android.content.Intent
 /**
  * Messschalter für die Bindung im Fotomodus (Michelle 0.8.10: Foto ruckelt auch ohne Glas, Video nicht). Gesetzt per
  * `adb shell am start -n io.github.veritasx1.licam/.MainActivity --ez zsl true --ez glaseffekt false --ef glassigma 2 --ef glassaettigung 1 --ez hochaufloesend false
- * --ei sucherbreite 1440 --ei bildrate 30 --ez portraetsgm false --ez portraetentzerren false --ez portraetfein false --ef makroein 0.92 --ef makroaus 0.125`; ohne Angabe gelten die Werte der App. Nur mit
+ * --ei sucherbreite 1440 --ei bildrate 30 --ez portraetsgm false --ez portraetentzerren false --ez portraetfein false --ef makroein 0.92 --ef makroaus 0.5`; ohne Angabe gelten die Werte der App. Nur mit
  * `am start -S` (beendet die laufende App): sonst holt Android bloß die vorhandene Aufgabe nach vorn, ohne die Extras.
  */
 object Messschalter {
@@ -33,11 +33,11 @@ object Messschalter {
     /** Feinstufe in doppelter Größe (512 px) um den groben Versatz (aus = nur 256 px wie 0.8.66). */
     var portraetFein = true
     /**
-     * Makro (K13): ein ab diesem Anteil der Nahgrenze der Hauptkamera (0,92 × 10 dpt ≈ 11 cm am g84), zurück, wenn das
-     * Ultraweitwinkel weiter als dieser Anteil seiner Nahgrenze scharfstellt (0,125 × 40 dpt = 5 dpt ≈ 20 cm).
+     * Makro (K13): ein ab diesem Anteil der Nahgrenze der Hauptkamera (0,92 × 10 dpt ≈ 11 cm am g84), zurück, wenn der
+     * Fokuswert des Ultraweitwinkels unter diesen Anteil seines Werts kurz nach dem Wechsel fällt (0,5 ≈ doppelter Abstand).
      */
     var makroEin = 0.92f
-    var makroAus = 0.125f
+    var makroAus = 0.5f
     var sucherBreite = 0
     var bildrate = 0
 

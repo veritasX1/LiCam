@@ -239,6 +239,13 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     private var nahSeit = 0L
     private var fernSeit = 0L
     private var nahGemeldet: Boolean? = null
+    /**
+     * Fokuswert des Ultraweitwinkels kurz nach dem Wechsel (Motiv ≈ an der Nahgrenze der Hauptkamera). Seine Dioptrien
+     * sind am g84 nur grob (APPROXIMATE; Michelle: bei 46 mm 6,7–7,5 statt ≈ 22 dpt), deshalb gilt zurück relativ dazu.
+     */
+    private var weitBezug = 0f
+    private val weitProben = ArrayList<Float>()
+    private var makroBilder = 0
     /** Liest den Fokusabstand aus jedem Sucherbild (Kamerafaden) und meldet nur Wechsel an die Oberfläche. */
     private val makroBeobachter = object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(
@@ -249,9 +256,17 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             val fd = result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE) ?: return
             val jetzt = android.os.SystemClock.elapsedRealtime()
             // nach einem Wechsel erst die neue Kamera scharfstellen lassen
-            if (!makroErlaubt || jetzt - makroSeit < 1200) { nahSeit = 0; fernSeit = 0; nahGemeldet = null; return }
-            // Hauptkamera: am Anschlag der Nahgrenze = Motiv zu nah; Ultraweit: weiter als ≈ 20 cm (1/8 seiner Grenze) = zurück
-            val nah = if (makroGebunden) fd > weitNahgrenze * Messschalter.makroAus else fd >= hauptNahgrenze * Messschalter.makroEin
+            if (!makroErlaubt || jetzt - makroSeit < 1200) { nahSeit = 0; fernSeit = 0; nahGemeldet = null; weitBezug = 0f; weitProben.clear(); return }
+            if (makroGebunden && weitBezug == 0f) {
+                weitProben += fd
+                if (weitProben.size < 8) return
+                weitBezug = weitProben.sorted()[4].coerceAtLeast(0.3f)
+                Log.i(TAG, "Makro: Bezug Ultraweit $weitBezug dpt (gemeldet), zurück unter ${weitBezug * Messschalter.makroAus}")
+            }
+            if (makroGebunden && ++makroBilder % 30 == 0) Log.i(TAG, "Makro: Ultraweit-Fokus $fd dpt")
+            // Hauptkamera: am Anschlag ihrer Nahgrenze = Motiv zu nah; Ultraweit: unter der Hälfte des Bezugs (≈ doppelter
+            // Abstand, ≈ 20 cm) = zurück
+            val nah = if (makroGebunden) fd > weitBezug * Messschalter.makroAus else fd >= hauptNahgrenze * Messschalter.makroEin
             if (nah) { fernSeit = 0; if (nahSeit == 0L) nahSeit = jetzt } else { nahSeit = 0; if (fernSeit == 0L) fernSeit = jetzt }
             val melden = when {
                 nah && jetzt - nahSeit >= 500 -> true

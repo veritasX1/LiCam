@@ -123,7 +123,8 @@ class MainActivity : ComponentActivity() {
         // Sucher als eigene View UNTER der (durchsichtigen) Compose-Oberfläche (e0ea79a3, Michelle 0.8.31: in der
         // AndroidView wurde seine Halterung weiter 16-mal/s ungültig und zog alles mit). Compose meldet nur den Rahmen.
         findViewById<android.view.ViewGroup>(android.R.id.content).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
+            // bis der erste Strom läuft, scheint das gesicherte Startbild als Fenstergrund durch (kein Schwarz beim Start)
+            if (!startbildAlsGrund()) setBackgroundColor(android.graphics.Color.BLACK)
             addView(sucherHalter, 0, android.widget.FrameLayout.LayoutParams(0, 0))
         }
         sucherHalter.visibility = android.view.View.GONE
@@ -145,6 +146,26 @@ class MainActivity : ComponentActivity() {
             window.setFrameRateBoostOnTouchEnabled(true)
             android.util.Log.i("LiCam-Neu", "Fenster: Bildraten-Stromsparen aus, Anheben bei Berührung an (Modus ${hoechsterModus?.refreshRate} Hz)")
         }.onFailure { android.util.Log.w("LiCam-Neu", "Fenster-Bildrate", it) }
+    }
+
+    /**
+     * App-Start ohne Schwarz (09f7ef20): das zuletzt gesicherte, winzige Sucherbild auf das Bildschirmformat zugeschnitten
+     * als Fenstergrund – so erscheint es schon vor dem ersten Compose-Bild, hochskaliert von selbst weich.
+     */
+    private fun startbildAlsGrund(): Boolean = runCatching {
+        val b = android.graphics.BitmapFactory.decodeFile(java.io.File(cacheDir, "startbild.jpg").path) ?: return false
+        val m = resources.displayMetrics
+        val ziel = m.heightPixels.toFloat() / m.widthPixels
+        val h = (b.width * ziel).toInt().coerceAtMost(b.height).coerceAtLeast(1)
+        val zuschnitt = android.graphics.Bitmap.createBitmap(b, 0, ((b.height - h) / 2).coerceAtLeast(0), b.width, h)
+        window.setBackgroundDrawable(android.graphics.drawable.BitmapDrawable(resources, zuschnitt).apply { isFilterBitmap = true })
+        true
+    }.getOrDefault(false)
+
+    override fun onStart() {
+        super.onStart()
+        // Rückkehr aus dem Hintergrund: Übergang aus dem gesicherten Startbild, bis der Sucher wieder läuft
+        if (kamera?.startLaeuft == false) kamera?.startUebergang()
     }
 
     private val sucherHalter by lazy { android.widget.FrameLayout(this) }
@@ -176,6 +197,10 @@ class MainActivity : ComponentActivity() {
             (k.vorschau.parent as? android.view.ViewGroup)?.removeView(k.vorschau)
             sucherHalter.addView(k.vorschau, android.widget.FrameLayout.LayoutParams(-1, -1))
             k.sucherLage = ::sucherSetzen
+            k.ersterStrom = {
+                findViewById<android.view.ViewGroup>(android.R.id.content).setBackgroundColor(android.graphics.Color.BLACK)
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
+            }
             k.starten()
         }
     }

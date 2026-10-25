@@ -33,6 +33,7 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,17 +76,54 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
      */
     var startLaeuft by mutableStateOf(true)
         private set
+
+    /**
+     * Übergang über dem Sucher, gezeichnet von Compose (nicht im Kamerastrom: die SurfaceView zeigte die Puffer des
+     * GL-Schritts erst, als der neue Strom lief – Michelle 0.8.50: 1 s kein neues Bild auf dem Bildschirm). [bild] ist
+     * das letzte Sucherbild bzw. beim Start das gesicherte Startbild; [drehen] = Kartendrehung beim Kamerawechsel.
+     */
+    class Uebergang(val bild: androidx.compose.ui.graphics.ImageBitmap, val drehen: Boolean, val seit: Long)
+    var uebergang by mutableStateOf<Uebergang?>(null)
+        private set
+    var uebergangAktiv by mutableStateOf(false)
+        private set
+    /** Wird gerufen, sobald nach dem Start der erste Strom läuft (MainActivity: Fenstergrund wieder schwarz). */
+    var ersterStrom: (() -> Unit)? = null
+    private val uebergangHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val uebergangSicherung = Runnable { uebergangAktiv = false }
+
     init {
-        vorschau.previewStreamState.observe(owner) { if (it == PreviewView.StreamState.STREAMING) startLaeuft = false }
+        vorschau.previewStreamState.observe(owner) {
+            if (it == PreviewView.StreamState.STREAMING) {
+                if (startLaeuft) { startLaeuft = false; ersterStrom?.invoke() }
+                // kurz warten, bis die Belichtung eingeschwungen ist (Michelle 0.8.47: das neue Bild kam zu hell)
+                if (uebergangAktiv) uebergangHandler.postDelayed({ uebergangAktiv = false }, 150)
+            }
+        }
+        startUebergang()
     }
 
-    /** Letztes Sucherbild klein im Cache sichern (beim Verlassen), für den nächsten Start. */
+    private fun uebergangZeigen(bild: androidx.compose.ui.graphics.ImageBitmap, drehen: Boolean) {
+        uebergang = Uebergang(bild, drehen, android.os.SystemClock.uptimeMillis())
+        uebergangAktiv = true
+        uebergangHandler.removeCallbacks(uebergangSicherung)
+        uebergangHandler.postDelayed(uebergangSicherung, 3000)   // Sicherung, falls kein neuer Strom kommt
+    }
+
+    /** Start bzw. Rückkehr: das gesicherte Startbild als Übergang, bis der Sucher läuft. */
+    fun startUebergang() {
+        startLaeuft = true
+        val bmp = runCatching { android.graphics.BitmapFactory.decodeFile(java.io.File(context.cacheDir, "startbild.jpg").path) }.getOrNull() ?: return
+        uebergangZeigen(bmp.asImageBitmap(), drehen = false)
+    }
+
+    /** Letztes Sucherbild winzig im Cache sichern (beim Verlassen): hochskaliert ist es von selbst weich. */
     fun startbildSichern() {
         val b = runCatching { vorschau.bitmap }.getOrNull() ?: return
         rechenArbeiter.execute {
             runCatching {
-                val k = Bitmap.createScaledBitmap(b, (b.width / 4).coerceAtLeast(1), (b.height / 4).coerceAtLeast(1), true)
-                java.io.File(context.cacheDir, "startbild.jpg").outputStream().use { k.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                val k = Bitmap.createScaledBitmap(b, 64, (64f * b.height / b.width).roundToInt().coerceAtLeast(1), true)
+                java.io.File(context.cacheDir, "startbild.jpg").outputStream().use { k.compress(Bitmap.CompressFormat.JPEG, 85, it) }
             }
         }
     }
@@ -286,7 +324,6 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     }
 
     fun beenden() {
-        startLaeuft = true
         lage.disable()
         aufnahme?.stop()
     }
@@ -974,7 +1011,11 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         try {
             abschnitt("binden-anfang")
             // letztes Sucherbild weichgezeichnet stehen lassen, bis der neue Strom läuft (21eee3a7)
-            if (camera != null) glasProzessor.standbildMerken(drehen = wechselLaeuft)
+            // Wechselbewegung über dem Sucher (Compose), bis der neue Strom läuft (21eee3a7, Olaf: „kurzer weichzeichner …“)
+            if (camera != null) runCatching { vorschau.bitmap }.getOrNull()?.let { b ->
+                val k = Bitmap.createScaledBitmap(b, (b.width / 4).coerceAtLeast(1), (b.height / 4).coerceAtLeast(1), true)
+                uebergangZeigen(k.asImageBitmap(), drehen = wechselLaeuft)
+            }
             wechselLaeuft = false
             binden0()
         } finally {

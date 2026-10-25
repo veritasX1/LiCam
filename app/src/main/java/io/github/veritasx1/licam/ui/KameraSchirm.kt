@@ -224,7 +224,6 @@ private fun KameraInhalt(
     // z.menue wird nur in kleinen eigenen Bereichen gelesen: im Körper von KameraInhalt setzte jedes Öffnen die ganze
     // Kameraoberfläche neu zusammen (Michelles Mitschnitt 0.8.35: 25–41 ms je Menüwechsel)
     Lesen({ z.menue }) { offen -> androidx.activity.compose.BackHandler(enabled = offen) { z.menue = false } }
-    val letztesStartbild = remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     // Kein schwarzer Grund hier: darunter liegt der Sucher als eigene View, schwarz ist der Fenstergrund (MainActivity)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val breite = maxWidth
@@ -269,27 +268,9 @@ private fun KameraInhalt(
                     kamera.sucherUnten = (y + c.size.height).toFloat()
                 },
             )
-            // Startbild: zuletzt gesichertes Sucherbild, weichgezeichnet und langsam zoomend, bis die Kamera Bilder liefert
-            val startbild = remember(kamera.startLaeuft) {
-                if (!kamera.startLaeuft) null
-                else runCatching { android.graphics.BitmapFactory.decodeFile(java.io.File(context.cacheDir, "startbild.jpg").path)?.asImageBitmap() }.getOrNull()
-            }
-            val startAlpha by animateFloatAsState(if (kamera.startLaeuft) 1f else 0f, tween(280), label = "startbild")
-            val startZoom = remember { Animatable(1.02f) }
-            LaunchedEffect(kamera.startLaeuft) { if (kamera.startLaeuft) { startZoom.snapTo(1.02f); startZoom.animateTo(1.08f, tween(1600)) } }
-            val zeigen = startbild ?: letztesStartbild.value
-            if (startbild != null) letztesStartbild.value = startbild
-            if (zeigen != null && startAlpha > 0f) {
-                Image(
-                    zeigen, null,
-                    Modifier.fillMaxSize().graphicsLayer {
-                        alpha = startAlpha
-                        scaleX = startZoom.value; scaleY = startZoom.value
-                        renderEffect = androidx.compose.ui.graphics.BlurEffect(18.dp.toPx(), 18.dp.toPx())
-                    },
-                    contentScale = ContentScale.Crop,
-                )
-            }
+            // Übergang (Start, Neubinden, Kamerawechsel): letztes Sucherbild mit wachsender Unschärfe und leichtem Zoom, beim
+            // Kamerawechsel als Kartendrehung – Bild für Bild, bis der neue Strom läuft (Olaf: „jedes laden … verschleiern“)
+            Uebergang(kamera)
         }
         Box(
             Modifier
@@ -1309,4 +1290,44 @@ private val BRENNWEITEN = listOf(1f to 24, 1.17f to 28, 1.46f to 35)
 @Composable
 private fun <T> Lesen(wert: () -> T, inhalt: @Composable (T) -> Unit) {
     inhalt(wert())
+}
+
+/**
+ * Übergang über dem Sucher: Compose zeichnet ihn, weil die SurfaceView neue Puffer erst zeigt, wenn der neue Strom läuft.
+ * Die Bewegung läuft im Bildtakt (withFrameMillis) und wird nur in der graphicsLayer-Lambda gelesen.
+ */
+@Composable
+private fun Uebergang(kamera: Kamera) {
+    val ue = kamera.uebergang ?: return
+    val deckung = remember { Animatable(0f) }
+    val jetzt = remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(kamera.uebergangAktiv, ue) {
+        if (kamera.uebergangAktiv) {
+            deckung.snapTo(1f)
+            while (true) androidx.compose.runtime.withFrameMillis { jetzt.longValue = android.os.SystemClock.uptimeMillis() }
+        } else {
+            launch { while (deckung.value > 0f) androidx.compose.runtime.withFrameMillis { jetzt.longValue = android.os.SystemClock.uptimeMillis() } }
+            deckung.animateTo(0f, tween(240))
+        }
+    }
+    if (deckung.value <= 0f && !kamera.uebergangAktiv) return
+    Image(
+        ue.bild, null,
+        Modifier.fillMaxSize().graphicsLayer {
+            val ms = (jetzt.longValue - ue.seit).coerceAtLeast(0L).toFloat()
+            val t = (ms / 400f).coerceIn(0f, 1f)
+            // in 400 ms auf 1, danach langsam weiter – nie ein starres Bild
+            val b = 1f - (1f - t) * (1f - t) + ((ms - 400f).coerceAtLeast(0f) / 1000f) * 0.6f
+            alpha = deckung.value
+            val zoom = 1f + 0.05f * b.coerceAtMost(2.5f)
+            scaleX = zoom; scaleY = zoom
+            if (ue.drehen) {
+                rotationY = 75f * b.coerceAtMost(1f) + 10f * (b - 1f).coerceIn(0f, 1f)
+                cameraDistance = 14f * density
+            }
+            val r = (6f + 16f * b.coerceAtMost(1.5f)).dp.toPx()
+            renderEffect = androidx.compose.ui.graphics.BlurEffect(r, r, androidx.compose.ui.graphics.TileMode.Clamp)
+        },
+        contentScale = ContentScale.Crop,
+    )
 }

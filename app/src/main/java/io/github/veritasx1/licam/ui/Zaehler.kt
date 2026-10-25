@@ -84,6 +84,55 @@ class Sucherrahmen(context: android.content.Context) : android.widget.FrameLayou
     }
 }
 
+/**
+ * Welche Compose-Zustände ändern sich? (S:Zustand=Anzahl) Michelle 0.8.32: 16 Bilder/s ohne Neuzusammensetzen und
+ * ohne Glas – irgendein Zustand wird in einer Zeichen-Lambda gelesen und ändert sich im Sensortakt.
+ */
+fun beobachteZustaende() {
+    androidx.compose.runtime.snapshots.Snapshot.registerApplyObserver { geaendert, _ ->
+        for (z in geaendert) {
+            val text = z.toString()
+            // „MutableState(value=0.0)@1234“ → Typ des Werts und Kennung, nicht der Wert selbst (sonst je Wert eine Zeile)
+            val art = Regex("value=([^)]{0,24})").find(text)?.groupValues?.get(1)?.let { w ->
+                when {
+                    w.toFloatOrNull() != null -> "Zahl"
+                    w == "true" || w == "false" -> "Wahr"
+                    else -> w.substringBefore('@').substringBefore('(').take(18)
+                }
+            } ?: z.javaClass.simpleName
+            Zaehler.zaehle("S:$art@" + Integer.toHexString(System.identityHashCode(z)))
+        }
+    }
+}
+
+/**
+ * Wer schreibt den Zustand, der sich am häufigsten ändert? Zählt Schreibzugriffe je Zustand und Sekunde; für den
+ * häufigsten der Vorsekunde (ab 10/s) alle 3 s ein Stacktrace „schreibt …“ in LiCam-Neu.
+ */
+object Schreiber {
+    private val jetzt = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+    @Volatile private var heiss = 0
+    @Volatile private var sekunde = 0L
+    @Volatile private var zuletztStapel = 0L
+
+    fun starten() {
+        androidx.compose.runtime.snapshots.Snapshot.registerGlobalWriteObserver { z ->
+            val id = System.identityHashCode(z)
+            val t = android.os.SystemClock.uptimeMillis()
+            if (t / 1000 != sekunde) {
+                sekunde = t / 1000
+                heiss = jetzt.entries.filter { it.value.get() >= 10 }.maxByOrNull { it.value.get() }?.key ?: 0
+                jetzt.clear()
+            }
+            jetzt.getOrPut(id) { AtomicInteger() }.incrementAndGet()
+            if (id == heiss && t - zuletztStapel > 3000) {
+                zuletztStapel = t
+                Log.i("LiCam-Neu", "schreibt ${z.toString().take(60)} @${Integer.toHexString(id)}", Throwable("Schreiber"))
+            }
+        }
+    }
+}
+
 /** Zählt jedes Neuzusammensetzen der umgebenden Composable. */
 @Composable
 fun Neu(name: String) {

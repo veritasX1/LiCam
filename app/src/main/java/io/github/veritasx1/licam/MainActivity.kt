@@ -85,6 +85,8 @@ class MainActivity : ComponentActivity() {
                 }
         }
         io.github.veritasx1.licam.ui.beobachteFenster(window.decorView)
+        io.github.veritasx1.licam.ui.beobachteZustaende()
+        io.github.veritasx1.licam.ui.Schreiber.starten()
         // Ab Android 15 wählt das System die Bildrate nach der Kategorie der Views; die 30-fps-Sucheroberfläche zog sonst
         // auf 60 Hz (Michelle 0.8.26, obwohl der Fenstermodus 120 Hz wünscht)
         // (Bildratenkategorie HIGH am ganzen Fenster nahm 0.8.28 zurück: Ruhe 15 → 57 % ruckelnd; nur noch am Sucher)

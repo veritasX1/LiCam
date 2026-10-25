@@ -35,11 +35,14 @@ Java_io_github_veritasx1_licam_camera_KiTiefe_laden(JNIEnv* env, jclass, jstring
 
 /** rgb: CHW (3 × groesse × groesse), schon normiert. Schreibt die Ausgabe (groesse × groesse) nach [aus]; false bei Fehler. */
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_veritasx1_licam_camera_KiTiefe_rechnen(JNIEnv* env, jclass, jlong zeiger, jfloatArray rgb, jint groesse, jfloatArray aus) {
+Java_io_github_veritasx1_licam_camera_KiTiefe_rechnen(JNIEnv* env, jclass, jlong zeiger, jfloatArray rgb, jint groesse, jfloatArray aus,
+                                                       jint kerne, jint faeden) {
     auto* net = reinterpret_cast<ncnn::Net*>(zeiger);
     if (net == nullptr) return JNI_FALSE;
-    // nur die großen Kerne: die kleinen bremsen (4 Fäden 874 statt 486 ms)
-    ncnn::set_cpu_powersave(2);
+    // kerne: 0 alle, 1 nur kleine, 2 nur große. Allein waren die großen am schnellsten (486 ms); neben der
+    // Stereorechnung nahmen sie ihr aber die großen Kerne weg (Michelle 0.8.83: Querausgleich 88 → 396 ms)
+    ncnn::set_cpu_powersave(kerne);
+    net->opt.num_threads = faeden > 0 ? faeden : ncnn::get_cpu_count();
     ncnn::Mat eingang(groesse, groesse, 3);
     jfloat* daten = env->GetFloatArrayElements(rgb, nullptr);
     const int n = groesse * groesse;

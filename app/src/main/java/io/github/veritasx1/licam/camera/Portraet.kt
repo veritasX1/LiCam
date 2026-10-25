@@ -578,6 +578,10 @@ object Portraet {
         // übers Bild verteilt (normierte Faltung, Radius ≈ w/20) und aufaddiert: Kanten von der KI, Lage aus Stereo
         // Einzelne Fehlvergleiche fängt ein 5 × 5-Median über die verlässlichen Reste ab; zusammenhängende Abweichungen
         // (Decke, ganze Fläche) bleiben stehen
+        if (!Messschalter.kiRest) {
+            for (i in 0 until w * h) versatz[i] = (sA * k[i] + tA).toFloat()
+            return true
+        }
         val rohRest = FloatArray(w * h) { i -> if (verlaesslich[i]) (versatz[i] - (sA * k[i] + tA)).toFloat() else Float.NaN }
         val zaehler = FloatArray(w * h); val nenner = FloatArray(w * h); val tmp = FloatArray(w * h)
         val fenster = FloatArray(25)

@@ -36,7 +36,9 @@ class PortraetKiTest {
         val w = 64; val h = 36
         val ki = FloatArray(w * h) { i -> if (i / w < 12) 0.8f else (i % w) / 63f }
         val versatz = FloatArray(w * h) { i -> if (i / w < 12) 0f else 10f * (i % w) / 63f }
+        io.github.veritasx1.licam.camera.Messschalter.kiRest = true
         Portraet.kiAnpassen(Triple(ki, w, h), versatz, w, h, BooleanArray(w * h) { true }, 1f)
+        io.github.veritasx1.licam.camera.Messschalter.kiRest = false
         // Mitte der Decke deutlich fern statt ≈ 8 px nah
         assertTrue("Decke ${versatz[3 * w + 32]}", versatz[3 * w + 32] < 2f)
         // unten rechts bleibt nah

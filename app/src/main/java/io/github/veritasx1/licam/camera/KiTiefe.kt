@@ -34,7 +34,7 @@ object KiTiefe {
         if (Thread.currentThread().name == "LiCam-KI") arbeit() else faden.submit(java.util.concurrent.Callable { arbeit() }).get()
 
     @JvmStatic private external fun laden(param: String, bin: String): Long
-    @JvmStatic private external fun rechnen(zeiger: Long, rgb: FloatArray, groesse: Int, aus: FloatArray): Boolean
+    @JvmStatic private external fun rechnen(zeiger: Long, rgb: FloatArray, groesse: Int, aus: FloatArray, kerne: Int, faeden: Int): Boolean
     @JvmStatic private external fun freigeben(zeiger: Long)
 
     private var netz = 0L
@@ -120,8 +120,8 @@ object KiTiefe {
         val rgb = FloatArray(3 * n) { i -> val c = i / n; ((((px[i % n] shr (16 - 8 * c)) and 0xFF) / 255f) - mittel[c]) / streu[c] }
         val aus = FloatArray(n)
         val t1 = android.os.SystemClock.elapsedRealtime()
-        if (!rechnen(netz, rgb, groesse, aus)) return null
-        Log.i(TAG, "KI-Tiefe: ${groesse}² in ${android.os.SystemClock.elapsedRealtime() - t1} ms (Vorbereiten ${t1 - t0} ms)")
+        if (!rechnen(netz, rgb, groesse, aus, Messschalter.kiKerne, Messschalter.kiFaeden)) return null
+        Log.i(TAG, "KI-Tiefe: ${groesse}² in ${android.os.SystemClock.elapsedRealtime() - t1} ms (Vorbereiten ${t1 - t0} ms, Kerne ${Messschalter.kiKerne}, Fäden ${Messschalter.kiFaeden})")
         // zurück in die Sensorlage: aufrechtes Bild aw × ah, Sensorbild entsprechend gedreht
         val (sw, sh) = if (drehungBild == 90 || drehungBild == 270) ah to aw else aw to ah
         val w = Portraet.TIEFE_BREITE

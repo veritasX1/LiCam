@@ -5,7 +5,7 @@ import android.content.Intent
 /**
  * Messschalter für die Bindung im Fotomodus (Michelle 0.8.10: Foto ruckelt auch ohne Glas, Video nicht). Gesetzt per
  * `adb shell am start -n io.github.veritasx1.licam/.MainActivity --ez zsl true --ez glaseffekt false --ef glassigma 2 --ef glassaettigung 1 --ez hochaufloesend false
- * --ei sucherbreite 1440 --ei bildrate 30 --ez portraetsgm false --ez portraetentzerren true --ez portraetfein false --ez portraetquer false --ef makroein 0.92 --ef makroaus 0.5`; ohne Angabe gelten die Werte der App. Nur mit
+ * --ei sucherbreite 1440 --ei bildrate 30 --ez portraetsgm false --ez portraetentzerren true --ez portraetfein false --ez portraetquer false --ei kikerne 2 --ei kifaeden 2 --ez kirest true --ef makroein 0.92 --ef makroaus 0.5`; ohne Angabe gelten die Werte der App. Nur mit
  * `am start -S` (beendet die laufende App): sonst holt Android bloß die vorhandene Aufgabe nach vorn, ohne die Extras.
  */
 object Messschalter {
@@ -36,6 +36,11 @@ object Messschalter {
     var portraetEntzerren = false
     /** Querausgleich senkrecht zur Basislinie je Foto (aus = wie 0.8.75). */
     var portraetQuer = true
+    /** KI-Tiefe: Kerne 0 alle / 1 kleine / 2 große, Fäden (0 = alle der Auswahl); ab Werk die 6 kleinen (s. ki.cpp). */
+    var kiKerne = 1
+    var kiFaeden = 6
+    /** KI-Tiefe: Restkorrektur Stereo − KI (Michelle 0.8.83: zog den Papierbaum nach hinten) – ab Werk aus. */
+    var kiRest = false
     /** Feinstufe in doppelter Größe (512 px) um den groben Versatz (aus = nur 256 px wie 0.8.66). */
     var portraetFein = true
     /**
@@ -58,6 +63,9 @@ object Messschalter {
         if (e.containsKey("portraetstroeme")) portraetStroeme = e.getInt("portraetstroeme")
         if (e.containsKey("portraetsgm")) portraetSgm = e.getBoolean("portraetsgm")
         if (e.containsKey("portraetfein")) portraetFein = e.getBoolean("portraetfein")
+        if (e.containsKey("kikerne")) kiKerne = e.getInt("kikerne")
+        if (e.containsKey("kifaeden")) kiFaeden = e.getInt("kifaeden")
+        if (e.containsKey("kirest")) kiRest = e.getBoolean("kirest")
         if (e.containsKey("portraetquer")) portraetQuer = e.getBoolean("portraetquer")
         if (e.containsKey("portraetentzerren")) portraetEntzerren = e.getBoolean("portraetentzerren")
         if (e.containsKey("hochaufloesend")) hochaufloesend = e.getBoolean("hochaufloesend")
@@ -67,5 +75,5 @@ object Messschalter {
         if (e.containsKey("bildrate")) bildrate = e.getInt("bildrate")
     }
 
-    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, hdrreihe=$hdrReihe, hdrbreite=$hdrBreite, portraetstroeme=$portraetStroeme, portraetsgm=$portraetSgm, portraetentzerren=$portraetEntzerren, portraetfein=$portraetFein, portraetquer=$portraetQuer, makroein=$makroEin, makroaus=$makroAus, sucherbreite=$sucherBreite, bildrate=$bildrate)"
+    override fun toString() = "Messschalter(zsl=$zsl, glaseffekt=$glaseffekt, glassigma=$glasSigma, glassaettigung=$glasSaettigung, hochaufloesend=$hochaufloesend, hdrreihe=$hdrReihe, hdrbreite=$hdrBreite, portraetstroeme=$portraetStroeme, portraetsgm=$portraetSgm, portraetentzerren=$portraetEntzerren, portraetfein=$portraetFein, portraetquer=$portraetQuer, kikerne=$kiKerne, kifaeden=$kiFaeden, kirest=$kiRest, makroein=$makroEin, makroaus=$makroAus, sucherbreite=$sucherBreite, bildrate=$bildrate)"
 }

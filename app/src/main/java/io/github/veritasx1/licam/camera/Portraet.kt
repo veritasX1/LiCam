@@ -387,7 +387,10 @@ object Portraet {
         }
         val genutzt = dabei.count { it }
         android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung aus $genutzt von $anzahl Punkten")
-        if (genutzt < 100 || abs(p[2]) > 0.15 || abs(p[3]) > 0.25 || abs(p[0]) > 0.1 || abs(p[1]) > 0.1) return null
+        if (genutzt < 100 || abs(p[2]) > 0.15 || abs(p[3]) > 0.25 || abs(p[0]) > 0.1 || abs(p[1]) > 0.1) {
+            android.util.Log.i("LiCam-Tempo", "Porträt: Entzerrung verworfen: ${p.joinToString(" / ") { "%.4f".format(it) }}")
+            return null
+        }
         return floatArrayOf(p[0].toFloat(), p[1].toFloat(), p[2].toFloat(), p[3].toFloat())
     }
 

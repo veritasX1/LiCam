@@ -1513,6 +1513,15 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                             o.writeInt(tiefe.breite); o.writeInt(tiefe.hoehe); o.writeFloat(tiefe.fokus)
                             tiefe.naehe.forEach { o.writeFloat(it) }
                         }
+                        // Debug: Weitwinkel-Rohbild und Geometrie zum Auswerten am Rechner (adb exec-out run-as … cat files/tiefe/…)
+                        if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && weit != null) {
+                            java.io.DataOutputStream(java.io.File(ordner, "$id.weit").outputStream().buffered()).use { o ->
+                                masse.forEach { o.writeInt(it) }
+                                o.writeFloat(pk.geometrie.anteil); o.writeFloat(pk.geometrie.richtungX); o.writeFloat(pk.geometrie.richtungY)
+                                o.writeInt(pk.geometrie.quer); o.writeFloat(sx); o.writeFloat(sy)
+                                o.write(weit)
+                            }
+                        }
                     }.onFailure { Log.w(TAG, "Porträt-Tiefe sichern", it) }
                     ladeLetzte()
                     haupt.execute { rechnet = (rechnet - 1).coerceAtLeast(0) }

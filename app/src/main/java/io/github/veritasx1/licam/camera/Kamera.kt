@@ -1527,11 +1527,14 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         if (weit == null) null else runCatching { android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }.getOrNull()
                     }
                     // optionale KI-Tiefe parallel zur Stereorechnung (eigener Faden, ncnn auf den großen Kernen)
-                    val kiTiefe = if (weit != null && einstellungen.kiTiefe && KiTiefe.vorhanden(context)) java.util.concurrent.CompletableFuture.supplyAsync({
-                        runCatching { KiTiefe.schaetzen(context, jpeg, drehungBild) }.onFailure { Log.w(TAG, "KI-Tiefe", it) }.getOrNull()
+                    val kiTiefe = if (weit != null && einstellungen.kiTiefe && KiTiefe.tiefe.vorhanden(context)) java.util.concurrent.CompletableFuture.supplyAsync({
+                        runCatching { KiTiefe.tiefe.schaetzen(context, jpeg, drehungBild) }.onFailure { Log.w(TAG, "KI-Tiefe", it) }.getOrNull()
+                    }, KiTiefe.faden) else null
+                    val kiMaske = if (weit != null && einstellungen.kiMaske && KiTiefe.maske.vorhanden(context)) java.util.concurrent.CompletableFuture.supplyAsync({
+                        runCatching { KiTiefe.maske.schaetzen(context, jpeg, drehungBild) }.onFailure { Log.w(TAG, "KI-Maske", it) }.getOrNull()
                     }, KiTiefe.faden) else null
                     val tiefe = if (weit == null) null else runCatching {
-                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6], ki = kiTiefe)
+                        Portraet.tiefe(jpeg, weit, masse[0], masse[1], masse[2], pk.geometrie, sx, sy, masse[3], masse[4], masse[5], masse[6], ki = kiTiefe, maske = kiMaske)
                     }.onFailure { Log.w(TAG, "Porträt-Tiefe", it) }.getOrNull()
                     val t1 = android.os.SystemClock.elapsedRealtime()
                     var fertig: ByteArray = jpeg

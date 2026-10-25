@@ -115,8 +115,10 @@
     <string name="settings_portrait">Porträt</string>
     <string name="settings_ki_depth">KI-Tiefe (Beta)</string>
     <string name="settings_ki_model">Modell</string>
-    <string name="settings_ki_load">Modell aus Dateien laden …</string>
+    <string name="settings_ki_load">KI-Tiefe aus Dateien laden …</string>
+    <string name="settings_ki_mask">Personenmaske (Beta)</string>
+    <string name="settings_ki_mask_load">Personenmaske aus Dateien laden …</string>
     <string name="settings_ki_loading">Modell wird geprüft …</string>
     <string name="settings_ki_remove">Modell entfernen</string>
-    <string name="settings_ki_footer">Optional. Trennt Personen und Dinge in Porträts sauberer vom Hintergrund. Wähle beide Dateien eines ncnn-Tiefenmodells (.param und .bin, Größe im Namen, z. B. da2s_364), etwa Depth Anything V2 Small (Apache-2.0). Das Modell rechnet nur auf diesem Gerät; Fotos werden nie hochgeladen, LiCam hat keinen Internetzugriff.</string>
+    <string name="settings_ki_footer">Optional. Die Personenmaske stellt Personen (und oft auch Dinge im Vordergrund) sauber vor dem Hintergrund frei, etwa MODNet (Apache-2.0, Datei z. B. modnet_384x512). Die KI-Tiefe ergänzt die Tiefe, etwa Depth Anything V2 Small (Apache-2.0, z. B. da2s_364). Je Modell beide Dateien wählen (.param und .bin, Größe im Namen). Die Modelle rechnen nur auf diesem Gerät; Fotos werden nie hochgeladen, LiCam hat keinen Internetzugriff.</string>
 </resources>

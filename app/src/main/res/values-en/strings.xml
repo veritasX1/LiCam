@@ -114,8 +114,10 @@
     <string name="settings_portrait">Portrait</string>
     <string name="settings_ki_depth">AI Depth (Beta)</string>
     <string name="settings_ki_model">Model</string>
-    <string name="settings_ki_load">Load Model from Files …</string>
+    <string name="settings_ki_load">Load AI Depth from Files …</string>
+    <string name="settings_ki_mask">Person Mask (Beta)</string>
+    <string name="settings_ki_mask_load">Load Person Mask from Files …</string>
     <string name="settings_ki_loading">Checking model …</string>
     <string name="settings_ki_remove">Remove Model</string>
-    <string name="settings_ki_footer">Optional. Separates people and objects in portraits more cleanly from the background. Choose both files of an ncnn depth model (.param and .bin, size in the name, e.g. da2s_364), such as Depth Anything V2 Small (Apache-2.0). The model runs only on this device; photos are never uploaded, LiCam has no internet access.</string>
+    <string name="settings_ki_footer">Optional. The person mask cleanly separates people (and often foreground objects) from the background, e.g. MODNet (Apache-2.0, file like modnet_384x512). AI depth adds to the depth, e.g. Depth Anything V2 Small (Apache-2.0, e.g. da2s_364). For each model choose both files (.param and .bin, size in the name). The models run only on this device; photos are never uploaded, LiCam has no internet access.</string>
 </resources>

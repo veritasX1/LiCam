@@ -47,6 +47,8 @@ object Portraet {
         // läuft parallel ([KiTiefe] auf eigenem Faden); erst kurz vor der Fusion abgewartet (0.8.82 wartete schon beim
         // Aufruf – Michelle: Tiefe +527 ms bei 585 ms KI)
         ki: java.util.concurrent.Future<Triple<FloatArray, Int, Int>?>? = null,
+        // Vordergrundmaske (MODNet, [KiTiefe.maske]), ebenfalls parallel
+        maske: java.util.concurrent.Future<Triple<FloatArray, Int, Int>?>? = null,
     ): Tiefe? {
         // Hauptbild klein entpacken (8–16-fach), dann auf die Kartenbreite
         val grenzen = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -308,6 +310,11 @@ object Portraet {
         val fx = (fokusX * w).roundToInt().coerceIn(0, w - 1)
         val fy = (fokusY * h).roundToInt().coerceIn(0, h - 1)
         val fokus = median(fein, w, h, fx, fy, max(2, w / 24))
+        maske?.let { f ->
+            val tm = android.os.SystemClock.elapsedRealtime()
+            f.get()?.let { m -> maskeAnwenden(m, fein, w, h, fx, fy, fokus) }
+            android.util.Log.i("LiCam-Tempo", "KI-Maske: auf sie gewartet ${android.os.SystemClock.elapsedRealtime() - tm} ms")
+        }
         val (vorn, hinten) = motivSpanne(fein, w, h, fx, fy, fokus)
         android.util.Log.i("LiCam-Tempo", "Porträt: Schärfezone vorn ${"%.2f".format(vorn)}, hinten ${"%.2f".format(hinten)} (Fokus ${"%.2f".format(fokus)})")
         return Tiefe(w, h, fein, fokus, vorn, hinten)
@@ -608,6 +615,45 @@ object Portraet {
         android.util.Log.i("LiCam-Tempo", "KI-Tiefe: Restkorrektur bis ${"%.2f".format(restMax)} px")
         return true
     }
+
+    /** Karte ([karte]: Werte, Breite, Höhe) bilinear auf das Raster w × h. */
+    private fun abtasten(karte: Triple<FloatArray, Int, Int>, w: Int, h: Int): FloatArray {
+        val (werte, kw, kh) = karte
+        return FloatArray(w * h) { i ->
+            val fx = ((i % w + 0.5f) / w * kw - 0.5f).coerceIn(0f, kw - 1.001f)
+            val fy = ((i / w + 0.5f) / h * kh - 0.5f).coerceIn(0f, kh - 1.001f)
+            val ix = fx.toInt(); val iy = fy.toInt(); val ax = fx - ix; val ay = fy - iy
+            val o = iy * kw + ix
+            (werte[o] * (1 - ax) + werte[o + 1] * ax) * (1 - ay) + (werte[o + kw] * (1 - ax) + werte[o + kw + 1] * ax) * ay
+        }
+    }
+
+    /**
+     * Vordergrundmaske über der Stereo-Nähe [n] (wie Apples Portrait Effects Matte, WWDC19 260: die Kante aus der
+     * Maske, die Tiefe grob aus Stereo). Nur wenn der Fokuspunkt in der Maske liegt; MODNet stellt auch Dinge frei
+     * (Einhorn ja, Tasse nein), deshalb nimmt die Maske nie etwas weg, das laut Stereo VOR dem Motiv liegt:
+     *  - in der Maske: was hinter dem Fokus liegt, kommt auf die Fokusebene (Haare, Hände, Ohren)
+     *  - außerhalb: was laut Stereo nur knapp hinter dem Motiv liegt (Schrank in 1–2 m hinter dem Kopf in 70 cm,
+     *    Michelle: in der Stereo-Karte nur ≈ 0,8 px auseinander), kommt hinter die Schärfezone
+     * Übergänge weich nach dem Maskenwert. Gibt zurück, ob die Maske gewirkt hat.
+     */
+    internal fun maskeAnwenden(karte: Triple<FloatArray, Int, Int>, n: FloatArray, w: Int, h: Int, fx: Int, fy: Int, fokus: Float): Boolean {
+        val m = abtasten(karte, w, h)
+        val mFokus = median(m, w, h, fx, fy, max(2, w / 24))
+        val anteil = m.count { it > 0.5f } * 100f / (w * h)
+        android.util.Log.i("LiCam-Tempo", "KI-Maske: am Fokus ${"%.2f".format(mFokus)}, ${"%.0f".format(anteil)} % des Bilds")
+        if (mFokus < 0.5f || !Messschalter.kiMaskeAn) return false
+        for (i in n.indices) {
+            val v = n[i]
+            val innen = if (v < fokus) fokus else v
+            val aussen = if (v <= fokus && v > fokus - MASKE_HINTEN) minOf(v, fokus - MASKE_HINTEN) else v
+            n[i] = m[i] * innen + (1 - m[i]) * aussen
+        }
+        return true
+    }
+
+    /** Wie weit hinter dem Fokus außerhalb der Maske noch „am Motiv“ gilt und dorthin geschoben wird. */
+    private const val MASKE_HINTEN = 0.30f
 
     @Volatile private var vorgewaermt = false
 

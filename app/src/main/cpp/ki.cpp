@@ -33,9 +33,9 @@ Java_io_github_veritasx1_licam_camera_KiTiefe_laden(JNIEnv* env, jclass, jstring
     return reinterpret_cast<jlong>(net);
 }
 
-/** rgb: CHW (3 × groesse × groesse), schon normiert. Schreibt die Ausgabe (groesse × groesse) nach [aus]; false bei Fehler. */
+/** rgb: CHW (3 × hoehe × breite), schon normiert. Schreibt die Ausgabe (breite × hoehe) nach [aus]; false bei Fehler. */
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_veritasx1_licam_camera_KiTiefe_rechnen(JNIEnv* env, jclass, jlong zeiger, jfloatArray rgb, jint groesse, jfloatArray aus,
+Java_io_github_veritasx1_licam_camera_KiTiefe_rechnen(JNIEnv* env, jclass, jlong zeiger, jfloatArray rgb, jint breite, jint hoehe, jfloatArray aus,
                                                        jint kerne, jint faeden) {
     auto* net = reinterpret_cast<ncnn::Net*>(zeiger);
     if (net == nullptr) return JNI_FALSE;
@@ -43,16 +43,16 @@ Java_io_github_veritasx1_licam_camera_KiTiefe_rechnen(JNIEnv* env, jclass, jlong
     // Stereorechnung nahmen sie ihr aber die großen Kerne weg (Michelle 0.8.83: Querausgleich 88 → 396 ms)
     ncnn::set_cpu_powersave(kerne);
     net->opt.num_threads = faeden > 0 ? faeden : ncnn::get_cpu_count();
-    ncnn::Mat eingang(groesse, groesse, 3);
+    ncnn::Mat eingang(breite, hoehe, 3);
     jfloat* daten = env->GetFloatArrayElements(rgb, nullptr);
-    const int n = groesse * groesse;
+    const int n = breite * hoehe;
     for (int c = 0; c < 3; c++) std::copy(daten + c * n, daten + (c + 1) * n, eingang.channel(c).row(0));
     env->ReleaseFloatArrayElements(rgb, daten, JNI_ABORT);
     ncnn::Extractor ex = net->create_extractor();
     ncnn::Mat ergebnis;
     if (ex.input("in0", eingang) != 0 || ex.extract("out0", ergebnis) != 0) return JNI_FALSE;
     if (ergebnis.w * ergebnis.h != n) {
-        LOG("KI-Tiefe: Ausgabe %d × %d statt %d²", ergebnis.w, ergebnis.h, groesse);
+        LOG("KI: Ausgabe %d × %d statt %d × %d", ergebnis.w, ergebnis.h, breite, hoehe);
         return JNI_FALSE;
     }
     env->SetFloatArrayRegion(aus, 0, n, (const float*) ergebnis.channel(0).row(0));

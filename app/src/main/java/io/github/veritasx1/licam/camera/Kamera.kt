@@ -1332,7 +1332,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
         camera = cam
         abschnitt("nach-bind")
-        if (pk != null) portraetWaechter(cam)
+        if (pk != null) {
+            portraetWaechter(cam)
+            rechenArbeiter.execute { Portraet.vorwaermen() }
+        }
         foto = if (modus == Modus.ZEITRAFFER || modus == Modus.PANO || mitVideo || hdrPlusAktiv) null else capture
         panoKamera = cam
         this.video = if (video || mitVideo) videoCapture else null

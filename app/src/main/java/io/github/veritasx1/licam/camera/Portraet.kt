@@ -21,7 +21,6 @@ object Portraet {
     /** Breite der Tiefenkarte; die Höhe folgt dem Seitenverhältnis des Hauptbilds. */
     const val TIEFE_BREITE = 256
     private const val ZONE_VORN_MAX = 0.20f
-    private const val ZONE_HINTEN_MAX = 0.10f
 
     /**
      * Ergebnis: Nähe 0 (Hintergrund) … 1 (am nächsten) je Punkt der kleinen Karte, dazu die Nähe am Fokuspunkt und die
@@ -289,17 +288,30 @@ object Portraet {
     }
 
     /**
-     * Schärfezone aus der Tiefenspanne des Motivs (Michelles Recherche Punkt 3; 0.8.63/0.8.71: Kartonfront und das
-     * Steckbild 2 cm vor der Tasse wurden weich): Vom Fokuspunkt aus wächst ein Bereich über stetige Übergänge
-     * (Nachbar höchstens 0,03 anders) – eine schräge Fläche oder ein Ding, das am Motiv hängt, gehört dazu, ein Sprung
-     * zum Hintergrund nicht. Spanne = 2.–98. Perzentil, mit Rand. Hart begrenzt auf vorn ≤ 0,20 / hinten ≤ 0,10 (Michelle
-     * 0.8.72: über die flache Tiefenrampe Regal → Tasse → Karton wuchs der Bereich auf 79 % des Bilds, Regal scharf).
+     * Schärfezone aus der Tiefenspanne des Motivs (Michelles Recherche Punkt 3). Motiv = zusammenhängender Vordergrund
+     * am Fokuspunkt: Schwelle bei 40 % zwischen den beiden Otsu-Mitteln der Nähe (Otsu selbst schnitt am Bildpaar 88800
+     * die Tasse mittendurch). Zone vorn/hinten = 2.–98. Perzentil des Motivs mit Rand, hinten nie bis zur Schwelle,
+     * also nie in den Hintergrund (0.8.72: über die flache Rampe bis ins Regal; 0.8.76: hinten 0,06, Tassenrand weich).
+     * Liegt der Fokuspunkt selbst im Hintergrund, gilt die feste Zone.
      */
     internal fun motivSpanne(n: FloatArray, w: Int, h: Int, fx: Int, fy: Int, fokus: Float): Pair<Float, Float> {
+        val bins = 64
+        val hist = IntArray(bins)
+        for (v in n) hist[(v * bins).toInt().coerceIn(0, bins - 1)]++
+        var bestVar = -1.0; var m0 = 0.0; var m1 = 1.0
+        for (t in 1 until bins) {
+            var w0 = 0.0; var w1 = 0.0; var s0 = 0.0; var s1 = 0.0
+            for (b in 0 until bins) { val m = (b + 0.5) / bins; if (b < t) { w0 += hist[b]; s0 += hist[b] * m } else { w1 += hist[b]; s1 += hist[b] * m } }
+            if (w0 == 0.0 || w1 == 0.0) continue
+            val v = w0 * w1 * (s0 / w0 - s1 / w1) * (s0 / w0 - s1 / w1)
+            if (v > bestVar) { bestVar = v; m0 = s0 / w0; m1 = s1 / w1 }
+        }
+        val schwelle = (m0 + 0.4 * (m1 - m0)).toFloat()
+        val start = fy * w + fx
+        if (n[start] < schwelle) return 0.10f to 0.06f
         val drin = BooleanArray(w * h)
         val stapel = IntArray(w * h)
         var oben = 0
-        val start = fy * w + fx
         drin[start] = true; stapel[oben++] = start
         val werte = ArrayList<Float>()
         while (oben > 0) {
@@ -310,7 +322,7 @@ object Portraet {
                 val xx = x + intArrayOf(1, -1, 0, 0)[k]; val yy = y + intArrayOf(0, 0, 1, -1)[k]
                 if (xx !in 0 until w || yy !in 0 until h) continue
                 val j = yy * w + xx
-                if (drin[j] || abs(n[j] - n[i]) > 0.03f || n[j] - fokus > ZONE_VORN_MAX || fokus - n[j] > ZONE_HINTEN_MAX) continue
+                if (drin[j] || n[j] < schwelle) continue
                 drin[j] = true; stapel[oben++] = j
             }
         }
@@ -318,7 +330,8 @@ object Portraet {
         val lo = werte[(werte.size * 0.02f).toInt().coerceAtMost(werte.size - 1)]
         val hi = werte[(werte.size * 0.98f).toInt().coerceAtMost(werte.size - 1)]
         val vorn = (hi - fokus + 0.04f).coerceIn(0.10f, ZONE_VORN_MAX)
-        val hinten = (fokus - lo + 0.03f).coerceIn(0.06f, ZONE_HINTEN_MAX)
+        val hinten = (fokus - lo + 0.03f).coerceIn(0.06f, maxOf(0.06f, fokus - schwelle))
+        android.util.Log.i("LiCam-Tempo", "Porträt: Motiv ${"%.0f".format(werte.size * 100f / (w * h))} % des Bilds, Schwelle ${"%.2f".format(schwelle)}, Spanne ${"%.2f".format(lo)} … ${"%.2f".format(hi)}")
         return vorn to hinten
     }
 
@@ -504,6 +517,26 @@ object Portraet {
             }
         }
         return DoubleArray(n) { m[it][n] / m[it][it] }
+    }
+
+    @Volatile private var vorgewaermt = false
+
+    /**
+     * Einmal je Prozess eine Tiefe aus Testdaten rechnen, damit die erste echte Aufnahme nicht den JIT und das Anlegen
+     * der Puffer bezahlt (Michelle 0.8.75: 1. Aufnahme Tiefe 1223 ms, 2. Aufnahme 775 ms). Auf dem Rechenfaden aufrufen.
+     */
+    fun vorwaermen() {
+        if (vorgewaermt) return
+        vorgewaermt = true
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val zufall = java.util.Random(1)
+        val bild = Bitmap.createBitmap(1024, 576, Bitmap.Config.ARGB_8888)
+        val px = IntArray(1024 * 576) { val g = zufall.nextInt(256); (0xFF shl 24) or (g shl 16) or (g shl 8) or g }
+        bild.setPixels(px, 0, 1024, 0, 0, 1024, 576)
+        val jpeg = java.io.ByteArrayOutputStream().also { bild.compress(Bitmap.CompressFormat.JPEG, 80, it); bild.recycle() }.toByteArray()
+        val weit = ByteArray(972 * 728).also { zufall.nextBytes(it) }
+        runCatching { tiefe(jpeg, weit, 972, 728, 972, Geometrie(0.6632f, 1f, 0f, quer = 2), 0.5f, 0.5f, 154, 116, 1280, 960) }
+        android.util.Log.i("LiCam-Tempo", "Porträt: vorgewärmt in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
     }
 
     /**

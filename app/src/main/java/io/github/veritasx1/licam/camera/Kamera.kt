@@ -155,11 +155,10 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
     /** K17: logische Rückkamera aus Haupt- und Weitwinkel (Kamera 3 am g84) mit den physischen Ids und der Geometrie. */
     private class PortraetKamera(val selektor: CameraSelector, val hauptId: String, val weitId: String, val geometrie: Portraet.Geometrie)
     private var portraetKamera: PortraetKamera? = null
-    /** Letztes Weitwinkelbild (nur Helligkeit), vom Analysestrom laufend ersetzt. */
-    @Volatile private var weitBild: ByteArray? = null
+    /** Weitwinkel als eigenes Gerät (Porträt), läuft nur im Porträt-Modus. */
+    private var weitStrom: WeitStrom? = null
     /** Rückfall, wenn die logische Kamera mit Weitwinkelstrom keine Fotos liefert. */
     private var portraetOhneWeit = false
-    @Volatile private var weitMasse = IntArray(3)   // Breite, Höhe, Zeilenlänge
     /** Fokuspunkt als Anteil im Sucher (für die Schärfeebene des Porträts). */
     private var fokusAnteil = 0.5f to 0.5f
     /** „Tiefe anpassen“ (0 … 1), ab Werk wie f/2,8 am iPhone. */
@@ -872,6 +871,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             else if (modus == Modus.VIDEO && !mitVideo && videoFps == 60) setTargetFrameRate(android.util.Range(60, 60))
         }.build()
         hdrPuffer.leeren()
+        // Porträt: Weitwinkel als eigenes Gerät neben CameraX (WeitStrom), sonst aus
+        if (pk != null && !portraetOhneWeit) {
+            if (weitStrom == null) weitStrom = WeitStrom(context, pk.weitId).also { it.starten() }
+        } else {
+            weitStrom?.stoppen(); weitStrom = null
+        }
         val analyse = if (hdrPlusAktiv && pk == null) {
             // HDR+: YUV-Puffer gleich belichteter Bilder; 3264 × 2448 statt voller Größe (Michelle: 4080 × 3072 nur 15 fps)
             val breite = Messschalter.hdrBreite.takeIf { it > 0 } ?: 3264
@@ -892,37 +897,6 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 )
                 .setTargetRotation(drehung)
                 .build().also { it.setAnalyzer(analyseArbeiter, hdrPuffer) }
-        } else if (pk != null && !portraetOhneWeit) {
-            // Weitwinkel als zweites Auge: physische Kamera, YUV (physische Ströme können oft kein JPEG), nur Helligkeit
-            weitBild = null
-            val b = ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                .setResolutionSelector(
-                    ResolutionSelector.Builder()
-                        .setAspectRatioStrategy(AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO))
-                        .setResolutionStrategy(
-                            androidx.camera.core.resolutionselector.ResolutionStrategy(
-                                android.util.Size(1280, 960), androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
-                            ),
-                        )
-                        .build(),
-                )
-            androidx.camera.camera2.interop.Camera2Interop.Extender(b).setPhysicalCameraId(pk.weitId)
-            b.build().also {
-                it.setAnalyzer(analyseArbeiter) { bild ->
-                    bild.use { im ->
-                        val y = im.planes[0]
-                        val zeile = y.rowStride
-                        val ziel = weitBild?.takeIf { a -> a.size == zeile * im.height } ?: ByteArray(zeile * im.height)
-                        val buf = y.buffer
-                        buf.rewind()
-                        buf.get(ziel, 0, minOf(ziel.size, buf.remaining()))
-                        weitMasse = intArrayOf(im.width, im.height, zeile)
-                        weitBild = ziel
-                    }
-                }
-            }
         } else if (modus == Modus.PANO) {
             // Panorama: Analysebilder 4:3, groß genug für ein scharfes Ergebnis (PanoAufnahme)
             ImageAnalysis.Builder()
@@ -1068,22 +1042,24 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
      */
     @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
     private fun suchePortraet(p: ProcessCameraProvider): PortraetKamera? {
-        val logisch = p.availableCameraInfos.firstOrNull {
-            it.lensFacing == CameraSelector.LENS_FACING_BACK && it.isLogicalMultiCameraSupported && it.physicalCameraInfos.size >= 2
-        } ?: return null
+        // Getrennte Geräte statt der logischen Kamera (Michelle 0.8.27/0.8.28: Kamera 3 lehnt jede Kombination ab,
+        // 0 + 2 laufen einzeln gleichzeitig). Haupt = Rückkamera von CameraX, Weit = weiteste andere Rückkamera.
         val manager = context.getSystemService(android.hardware.camera2.CameraManager::class.java)
+        val hauptId = runCatching { androidx.camera.camera2.interop.Camera2CameraInfo.from(p.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA)).cameraId }.getOrNull() ?: return null
         data class Phys(val id: String, val brennweite: Float, val breite: Float, val pose: FloatArray?, val lage: Int)
-        val phys = logisch.physicalCameraInfos.mapNotNull { info ->
-            val id = androidx.camera.camera2.interop.Camera2CameraInfo.from(info).cameraId
+        val phys = manager.cameraIdList.mapNotNull { id ->
             val c = manager.getCameraCharacteristics(id)
+            if (c.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) != android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK) return@mapNotNull null
+            val faehig = c.get(android.hardware.camera2.CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+            if (android.hardware.camera2.CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in faehig) return@mapNotNull null
             val f = c.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: return@mapNotNull null
             val s = c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return@mapNotNull null
             Phys(id, f, s.width, c.get(android.hardware.camera2.CameraCharacteristics.LENS_POSE_TRANSLATION),
                 c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 90)
         }
-        val haupt = phys.maxByOrNull { it.brennweite / it.breite } ?: return null
-        val weit = phys.minByOrNull { it.brennweite / it.breite } ?: return null
-        if (haupt.id == weit.id) return null
+        val haupt = phys.firstOrNull { it.id == hauptId } ?: return null
+        val weit = phys.filter { it.id != hauptId }.minByOrNull { it.brennweite / it.breite } ?: return null
+        if (weit.brennweite / weit.breite >= haupt.brennweite / haupt.breite) return null
         // Bildfeld der Hauptkamera als Anteil des Weitwinkels (tan der halben Bildwinkel = Sensorbreite / 2f)
         val anteil = ((haupt.breite / haupt.brennweite) / (weit.breite / weit.brennweite)).coerceIn(0.1f, 1f)
         // Basislinie: LENS_POSE_TRANSLATION in Gerätekoordinaten (x rechts, y oben); bei Sensorlage 90/270 liegen die
@@ -1097,7 +1073,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             val l = kotlin.math.sqrt(rx * rx + ry * ry)
             if (l > 1e-5f) Portraet.Geometrie(anteil, rx / l, ry / l) else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
         } else Portraet.Geometrie(anteil, 1f, 0f, quer = 20)
-        return PortraetKamera(logisch.cameraSelector, haupt.id, weit.id, geometrie)
+        return PortraetKamera(CameraSelector.DEFAULT_BACK_CAMERA, haupt.id, weit.id, geometrie)
     }
 
     /** K17: Haupt-JPEG und gleichzeitiges Weitwinkelbild, Tiefe, Unschärfe, Sichern; Original und Tiefe privat. */
@@ -1111,7 +1087,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         }
         val (fx, fy) = fokusAnteil
         val staerke = portraetStaerke
-        Log.i(TEMPO, "Porträt: takePicture, Weitbild ${weitBild != null} ${weitMasse.joinToString("×")}")
+        Log.i(TEMPO, "Porträt: takePicture, Weitwinkelbilder bisher ${weitStrom?.anzahl}")
         // Wächter (Michelle 0.8.24: im Porträt kam auf den Tipp gar nichts): ohne Antwort binnen 6 s ohne Weitwinkel neu
         var beantwortet = false
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -1130,9 +1106,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 val jpeg = ByteArray(puffer.remaining()).also { puffer.get(it) }
                 val drehungBild = image.imageInfo.rotationDegrees
                 image.close()
-                // Weitwinkelbild vom selben Augenblick (Analysestrom, Synchronisierung nur ungefähr)
-                val weit = weitBild
-                val masse = weitMasse.copyOf()
+                // Weitwinkelbild vom selben Augenblick: Zeitstempel am nächsten am Foto
+                val zeit = image.imageInfo.timestamp
+                val wb = weitStrom?.naechstes(zeit)
+                Log.i(TEMPO, "Porträt: Weitwinkel ${wb?.let { "${(it.zeit - zeit) / 1000} µs neben dem Foto" } ?: "fehlt"}")
+                val weit = wb?.y
+                val masse = intArrayOf(wb?.breite ?: 0, wb?.hoehe ?: 0, wb?.zeile ?: 0)
                 haupt.execute { rechnet++ }
                 rechenArbeiter.execute {
                     val t0 = android.os.SystemClock.elapsedRealtime()

@@ -1,0 +1,89 @@
+package io.github.veritasx1.licam.camera
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import java.util.concurrent.Executor
+
+/**
+ * Zweites Auge fürs Porträt (K17): die Weitwinkelkamera als eigenes Camera2-Gerät neben CameraX (Michelles Probe
+ * 0.8.28: 0 + 2 laufen getrennt gleichzeitig, Zeitstempel im Mittel 9,8 ms auseinander; die logische Kamera 3 lehnt
+ * jede Kombination ab). Hält die Helligkeit der letzten [tiefe] Bilder mit Zeitstempel; [naechstes] sucht das Bild,
+ * das dem Foto am nächsten liegt.
+ */
+class WeitStrom(private val context: Context, private val id: String, private val tiefe: Int = 6) {
+    class Bild(val y: ByteArray, val breite: Int, val hoehe: Int, val zeile: Int, val zeit: Long)
+
+    private val faden = HandlerThread("LiCam-Weit").apply { start() }
+    private val handler = Handler(faden.looper)
+    private val ausfuehrer = Executor { handler.post(it) }
+    private var geraet: CameraDevice? = null
+    private var leser: ImageReader? = null
+    private val bilder = ArrayDeque<Bild>()
+    @Volatile var anzahl = 0
+        private set
+
+    @SuppressLint("MissingPermission")
+    fun starten() {
+        val manager = context.getSystemService(CameraManager::class.java)
+        val r = ImageReader.newInstance(1280, 960, ImageFormat.YUV_420_888, 3)
+        leser = r
+        r.setOnImageAvailableListener({ rd ->
+            rd.acquireLatestImage()?.use { im ->
+                val p = im.planes[0]
+                val buf = p.buffer
+                val y = ByteArray(buf.remaining()).also { buf.get(it) }
+                synchronized(bilder) {
+                    bilder.addLast(Bild(y, im.width, im.height, p.rowStride, im.timestamp))
+                    while (bilder.size > tiefe) bilder.removeFirst()
+                }
+                anzahl++
+            }
+        }, handler)
+        runCatching {
+            manager.openCamera(id, ausfuehrer, object : CameraDevice.StateCallback() {
+                override fun onOpened(cam: CameraDevice) {
+                    geraet = cam
+                    cam.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, listOf(OutputConfiguration(r.surface)), ausfuehrer,
+                        object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(s: CameraCaptureSession) {
+                                val anfrage = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(r.surface) }.build()
+                                runCatching { s.setRepeatingRequest(anfrage, null, handler) }.onFailure { Log.w(TAG, "Weit $id: Wiederholung", it) }
+                                Log.i(TAG, "Weit $id läuft")
+                            }
+
+                            override fun onConfigureFailed(s: CameraCaptureSession) { Log.w(TAG, "Weit $id: Sitzung abgelehnt") }
+                        }))
+                }
+
+                override fun onDisconnected(cam: CameraDevice) { Log.w(TAG, "Weit $id getrennt"); cam.close(); geraet = null }
+                override fun onError(cam: CameraDevice, fehler: Int) { Log.w(TAG, "Weit $id Fehler $fehler"); cam.close(); geraet = null }
+            })
+        }.onFailure { Log.w(TAG, "Weit $id öffnen", it) }
+    }
+
+    /** Das Bild mit dem Zeitstempel am nächsten an [zeit] (Sensorzeit des Fotos, ns). */
+    fun naechstes(zeit: Long): Bild? = synchronized(bilder) { bilder.minByOrNull { kotlin.math.abs(it.zeit - zeit) } }
+
+    fun stoppen() {
+        runCatching { geraet?.close() }
+        geraet = null
+        handler.post {
+            runCatching { leser?.close() }
+            leser = null
+            faden.quitSafely()
+        }
+        synchronized(bilder) { bilder.clear() }
+    }
+
+    private companion object { const val TAG = "LiCam-Tempo" }
+}

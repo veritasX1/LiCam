@@ -105,7 +105,8 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             }
         }
         // erstes tatsächlich gezeichnetes Bild des neuen Stroms: dann ausblenden (+ 120 ms Einschwingen der Belichtung)
-        glasProzessor.neuerStromBild = { uebergangHandler.post { if (uebergangAktiv) uebergangHandler.postDelayed({ uebergangAktiv = false }, 120) } }
+        // 350 ms: PreviewView setzt Größe/Transformation der Fläche erst nach den ersten Bildern (Michelle 0.8.52: Sprung am Ende)
+        glasProzessor.neuerStromBild = { uebergangHandler.post { if (uebergangAktiv) uebergangHandler.postDelayed({ uebergangAktiv = false }, 350) } }
         startUebergang()
     }
 

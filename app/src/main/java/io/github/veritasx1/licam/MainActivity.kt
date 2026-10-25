@@ -92,6 +92,11 @@ class MainActivity : ComponentActivity() {
         einstellungen = Einstellungen(this)
         erlaubt = darf(Manifest.permission.CAMERA)
         setContent {
+            // erstes Bild billig: nur das Startbild, die Kameraoberfläche ein Bild später (Mitschnitt Kaltstart 0.8.52: das
+            // erste Bild kostete 166 ms, so lange stand das schwarze Startfenster des Systems)
+            var ersteBild by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+            androidx.compose.runtime.LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; ersteBild = false }
+            if (ersteBild) return@setContent
             val k = kamera
             when {
                 !erlaubt -> Erlaubnis()

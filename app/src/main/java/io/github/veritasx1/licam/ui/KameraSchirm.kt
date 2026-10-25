@@ -1307,10 +1307,23 @@ private fun Uebergang(kamera: Kamera) {
             while (true) androidx.compose.runtime.withFrameMillis { jetzt.longValue = android.os.SystemClock.uptimeMillis() }
         } else {
             launch { while (deckung.value > 0f) androidx.compose.runtime.withFrameMillis { jetzt.longValue = android.os.SystemClock.uptimeMillis() } }
-            deckung.animateTo(0f, tween(240))
+            deckung.animateTo(0f, tween(300))
         }
     }
     if (deckung.value <= 0f && !kamera.uebergangAktiv) return
+    // Kartendrehung: dahinter derselbe Grund ungedreht und weich – sonst sah man gegen Ende (Karte fast auf der Kante) den
+    // eingefrorenen, scharfen letzten Puffer der SurfaceView und danach den Sprung (Michelle 0.8.51/0.8.52)
+    if (ue.drehen) Image(
+        ue.bild, null,
+        Modifier.fillMaxSize().graphicsLayer {
+            alpha = deckung.value
+            scaleX = 1.08f; scaleY = 1.08f
+            val r = 22.dp.toPx()
+            renderEffect = androidx.compose.ui.graphics.BlurEffect(r, r, androidx.compose.ui.graphics.TileMode.Clamp)
+        },
+        contentScale = ContentScale.Crop,
+        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0x66000000), androidx.compose.ui.graphics.BlendMode.SrcAtop),
+    )
     Image(
         ue.bild, null,
         Modifier.fillMaxSize().graphicsLayer {

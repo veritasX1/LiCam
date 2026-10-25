@@ -52,6 +52,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import li.material.liBlattFlaeche
+import li.material.spec
+import li.material.liGlasFlaeche
+import li.material.liGlasQuelle
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -103,6 +107,23 @@ fun AnsichtSchirm(zurueck: () -> Unit, geaendert: () -> Unit) {
     var favoriten by remember { mutableStateOf(setOf<String>()) }
     // „Tiefe anpassen“ (K17): Regler offen, und ein Zähler, der neu gerechnete Fotos neu laden lässt
     var tiefeOffen by remember { mutableStateOf(false) }
+    // Bildseiten als Glasquelle: das Infoblatt ist echtes Glas über dem Foto (b187c2e8)
+    val glasQuelle = li.material.rememberLiGlasQuelle()
+    // Wie Fotos am iPhone: das Bild dreht mit dem Telefon, die Leisten bleiben (Olaf: „in der vorschau von bildern nicht
+    // das handy drehen um das bild drehen zu lassen“) – eigener Lagesensor, weich mit der Feder aus LiMaterial
+    var lageZiel by remember { mutableStateOf(0f) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val hoerer = object : android.view.OrientationEventListener(context) {
+            override fun onOrientationChanged(grad: Int) {
+                if (grad == ORIENTATION_UNKNOWN) return
+                val neu = when (grad) { in 60 until 120 -> -90f; in 240 until 300 -> 90f; in 0 until 30, in 330..360 -> 0f; else -> lageZiel }
+                if (neu != lageZiel) lageZiel = neu
+            }
+        }
+        hoerer.enable()
+        onDispose { hoerer.disable() }
+    }
+    val lage by androidx.compose.animation.core.animateFloatAsState(lageZiel, li.material.LiBewegung.KNAPP.spec(), label = "lage")
     val aufnahmen = liste ?: return Box(Modifier.fillMaxSize().background(Color.Black))
     Box(Modifier.fillMaxSize().background(if (bedienung) Color.White else Color.Black)) {
         if (aufnahmen.isEmpty()) {
@@ -115,8 +136,8 @@ fun AnsichtSchirm(zurueck: () -> Unit, geaendert: () -> Unit) {
             favoriten = withContext(Dispatchers.IO) { aufnahmen.filter { istFavorit(context, it) }.map { it.uri.toString() }.toSet() }
         }
         // Gezoomt blättert man nicht – erst wieder bei Normalgröße (wie am iPhone)
-        HorizontalPager(pager, Modifier.fillMaxSize(), key = { aufnahmen[it].uri.toString() }, userScrollEnabled = !gezoomt) { i ->
-            Seite(aufnahmen[i], aktiv = pager.currentPage == i, umschalten = { bedienung = !bedienung },
+        HorizontalPager(pager, Modifier.fillMaxSize().liGlasQuelle(glasQuelle), key = { aufnahmen[it].uri.toString() }, userScrollEnabled = !gezoomt) { i ->
+            Seite(aufnahmen[i], aktiv = pager.currentPage == i, lage = { lage }, umschalten = { bedienung = !bedienung },
                 zoomGeaendert = { if (pager.currentPage == i) gezoomt = it })
         }
         val aktuell = aufnahmen.getOrNull(pager.currentPage)
@@ -238,7 +259,10 @@ fun AnsichtSchirm(zurueck: () -> Unit, geaendert: () -> Unit) {
                 style = TextStyle(color = Schwarz, fontSize = 16.sp),
             )
         }
-        if (info && bedienung && aktuell != null) Infoblatt(aktuell, Modifier.align(Alignment.BottomCenter)) { info = false }
+        // Auftritt als Blatt mit Feder (vorher ohne Animation, Olaf: „die animation davon hängt auch“)
+        Box(Modifier.align(Alignment.BottomCenter)) {
+            li.material.LiErscheinen(aktuell.takeIf { info && bedienung }) { a -> Infoblatt(a, glasQuelle, Modifier.liBlattFlaeche()) { info = false } }
+        }
     }
 }
 
@@ -319,7 +343,7 @@ private fun Bildstreifen(aufnahmen: List<Aufnahme>, aktuell: Int, waehlen: (Int)
 
 /** ⓘ: was im Foto steht – Aufnahmezeit, Kamera, Größe, Belichtung, Ort (nur wenn gespeichert). */
 @Composable
-private fun Infoblatt(a: Aufnahme, modifier: Modifier, schliessen: () -> Unit) {
+private fun Infoblatt(a: Aufnahme, quelle: li.material.LiGlasQuelle, modifier: Modifier, schliessen: () -> Unit) {
     val context = LocalContext.current
     val zeilen by produceState<List<Pair<Int, String>>?>(null, a.uri) {
         value = withContext(Dispatchers.IO) {
@@ -352,7 +376,8 @@ private fun Infoblatt(a: Aufnahme, modifier: Modifier, schliessen: () -> Unit) {
             .navigationBarsPadding()
             .padding(start = 12.dp, end = 12.dp, bottom = 130.dp)
             .fillMaxWidth()
-            .glasFlach(RoundedCornerShape(22.dp), hell = true)
+            // echtes Glas über dem Foto (helle Tönung wie Fotos › Info), statt nur durchscheinend
+            .liGlasFlaeche(quelle, RoundedCornerShape(22.dp), art = li.material.LiGlas.GROSS, toenung = 0x99F2F2F7.toInt(), dunkel = false)
             .clickable { schliessen() }
             .padding(18.dp),
     ) {
@@ -380,7 +405,7 @@ private fun Infoblatt(a: Aufnahme, modifier: Modifier, schliessen: () -> Unit) {
  * Ein Finger auf dem ungezoomten Bild bleibt dem Blättern.
  */
 @Composable
-private fun Seite(aufnahme: Aufnahme, aktiv: Boolean, umschalten: () -> Unit, zoomGeaendert: (Boolean) -> Unit) {
+private fun Seite(aufnahme: Aufnahme, aktiv: Boolean, lage: () -> Float, umschalten: () -> Unit, zoomGeaendert: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val zoom = remember { Animatable(1f) }
@@ -472,7 +497,15 @@ private fun Seite(aufnahme: Aufnahme, aktiv: Boolean, umschalten: () -> Unit, zo
                 Image(
                     it.asImageBitmap(), null,
                     Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = zoom.value; scaleY = zoom.value
+                        // gedreht passt das Bild in den gedrehten Bildschirm: Verhältnis der beiden Einpassungen
+                        val w = size.width; val h = size.height
+                        val iw = it.width.toFloat(); val ih = it.height.toFloat()
+                        val gerade = minOf(w / iw, h / ih)
+                        val quer = minOf(h / iw, w / ih)
+                        val anteil = kotlin.math.abs(lage()) / 90f
+                        val k = 1f + (quer / gerade - 1f) * anteil
+                        rotationZ = lage()
+                        scaleX = zoom.value * k; scaleY = zoom.value * k
                         translationX = versatz.value.x; translationY = versatz.value.y
                     },
                     contentScale = ContentScale.Fit,

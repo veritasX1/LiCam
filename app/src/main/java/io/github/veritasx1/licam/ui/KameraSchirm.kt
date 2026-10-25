@@ -1205,7 +1205,7 @@ private fun PanoFuehrung(kamera: Kamera) {
             anteil = p.fertigAnteil
             kippen = p.abweichung
             if (p.voll) { kamera.panoStopp(); break }
-            delay(80)
+            delay(33)   // im Bildtakt statt alle 80 ms (die Vorschau hing hinterher)
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {

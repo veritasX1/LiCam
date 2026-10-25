@@ -80,7 +80,9 @@ class PanoAufnahme(
         // zurückschwenken fügt nichts hinzu
         val winkel = abs(gieren)
         val ziel = (winkel * brennweitePx).roundToInt()
-        val breite = (ziel - x).coerceAtMost(MAX_STREIFEN)
+        // bis zur halben Bildbreite je Bild: mit höchstens 160 Spalten blieb die Leinwand bei zügigem Schwenk hinter dem
+        // Winkel zurück und das Bild wurde gestaucht (Olaf: „hängt die vorschau gestaucht hinterher“)
+        val breite = (ziel - x).coerceAtMost(maxOf(MAX_STREIFEN, dBreite / 2))
         abweichung = nicken
         if (breite <= 0) return
         if (x + breite > l.width) { voll = true; return }
@@ -94,7 +96,7 @@ class PanoAufnahme(
         unten = minOf(unten, rand + versatz + dHoehe)
         x += breite
         fertigAnteil = x.toFloat() / l.width
-        if (++vorschauZaehler % 4 == 0) vorschau = verkleinert()
+        if (++vorschauZaehler % 2 == 0) vorschau = verkleinert()
     }
 
     /** Senkrechter Streifen [breite] Spalten ab Spalte [von] des angezeigten Bilds als ARGB, zeilenweise. */
@@ -127,12 +129,17 @@ class PanoAufnahme(
         return out
     }
 
+    /** Kleine Vorschau direkt aus dem genutzten Teil der Leinwand gezeichnet (ohne Zwischenkopie der ganzen Höhe). */
     private fun verkleinert(): Bitmap? {
         val l = leinwand ?: return null
         val genutzt = x.coerceAtLeast(1)
-        val ausschnitt = Bitmap.createBitmap(l, if (rechts) 0 else l.width - genutzt, 0, genutzt, l.height)
         val h = 120
-        return Bitmap.createScaledBitmap(ausschnitt, (genutzt * h / l.height).coerceAtLeast(1), h, true)
+        val b = (genutzt * h / l.height).coerceAtLeast(1)
+        val aus = Bitmap.createBitmap(b, h, Bitmap.Config.ARGB_8888)
+        val links = if (rechts) 0 else l.width - genutzt
+        android.graphics.Canvas(aus).drawBitmap(l, android.graphics.Rect(links, 0, links + genutzt, l.height), android.graphics.Rect(0, 0, b, h),
+            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        return aus
     }
 
     /** Fertiges Panorama (zugeschnitten) oder null, wenn kaum geschwenkt wurde. */

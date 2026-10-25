@@ -38,7 +38,7 @@ class GlasProzessor : SurfaceProcessor {
     private val handler = Handler(faden.looper)
     val ausfuehrer = Executor { handler.post(it) }
 
-    /** Glasflächen in Pixeln der Vorschau: je fünf Werte links, oben, rechts, unten, Eckenradius. */
+    /** Glasflächen in Pixeln der Vorschau: je sechs Werte links, oben, rechts, unten, Eckenradius, Art (0 klar, 1 Blatt). */
     @Volatile private var flaechen = FloatArray(0)
     /** Sensor → Vorschau (PreviewView), nur auf dem Hauptfaden zu holen. */
     @Volatile private var sensorZuAnsicht: Matrix? = null
@@ -67,6 +67,7 @@ class GlasProzessor : SurfaceProcessor {
     private val m9 = FloatArray(9)
     private val rects = FloatArray(MAX * 4)
     private val radien = FloatArray(MAX)
+    private val arten = FloatArray(MAX)
     private val ecken: FloatBuffer = ByteBuffer.allocateDirect(4 * 4 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
         // Ort (x, y) und Texturkoordinate (u, v) eines Vollbild-Vierecks als Streifen
         put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0)
@@ -144,6 +145,7 @@ class GlasProzessor : SurfaceProcessor {
                 GLES20.glUniform2f(GLES20.glGetUniformLocation(glas, "uGroesse"), groesse.width.toFloat(), groesse.height.toFloat())
                 GLES20.glUniform4fv(GLES20.glGetUniformLocation(glas, "uRects"), MAX, rects, 0)
                 GLES20.glUniform1fv(GLES20.glGetUniformLocation(glas, "uRadien"), MAX, radien, 0)
+                GLES20.glUniform1fv(GLES20.glGetUniformLocation(glas, "uArten"), MAX, arten, 0)
                 GLES20.glUniform1i(GLES20.glGetUniformLocation(glas, "uAnzahl"), n)
                 GLES20.glUniform4f(GLES20.glGetUniformLocation(glas, "uWerte"), w[0], w[1], w[2], w[3])
             }
@@ -156,11 +158,12 @@ class GlasProzessor : SurfaceProcessor {
     private fun flaechenSetzen(f: FloatArray): Int {
         var n = 0
         var i = 0
-        while (i + 4 < f.size && n < MAX) {
+        while (i + 5 < f.size && n < MAX) {
             rects[n * 4] = f[i]; rects[n * 4 + 1] = f[i + 1]; rects[n * 4 + 2] = f[i + 2]; rects[n * 4 + 3] = f[i + 3]
             radien[n] = f[i + 4]
+            arten[n] = f[i + 5]
             n++
-            i += 5
+            i += 6
         }
         return n
     }
@@ -282,6 +285,7 @@ class GlasProzessor : SurfaceProcessor {
             uniform vec2 uGroesse;
             uniform vec4 uRects[12];
             uniform float uRadien[12];
+            uniform float uArten[12];
             uniform int uAnzahl;
             uniform vec4 uWerte;
             varying vec2 vTex;
@@ -318,6 +322,22 @@ class GlasProzessor : SurfaceProcessor {
                         kasten(p + vec2(0.0, 1.0), h, r) - kasten(p - vec2(0.0, 1.0), h, r));
                     vec2 n = g / max(length(g), 1e-4);
                     float k = (1.0 - t) * (1.0 - t);
+                    if (uArten[i] > 0.5) {
+                        // Blatt (Werkzeugmenü; Michelle am iPhone, ••• › Blitz): stark weich, wie verkleinert,
+                        // Kontrast × 0,25, Helligkeit 191 → 108; Kante scharf, keine Linse
+                        vec2 bx = roh(vec2(uWerte.z * 8.0, 0.0));
+                        vec2 by = roh(vec2(0.0, uWerte.z * 8.0));
+                        vec4 s = vec4(0.0);
+                        for (int u = -2; u <= 2; u++) {
+                            for (int w = -2; w <= 2; w++) {
+                                s += hol(vRoh + bx * float(u) * 0.5 + by * float(w) * 0.5);
+                            }
+                        }
+                        s /= 25.0;
+                        // × 0,97: die Tönung der Oberfläche (22 % Schwarz) dunkelt danach noch auf × 0,56 (191 → 108)
+                        gl_FragColor = vec4((0.5 + (s.rgb - 0.5) * 0.25) * 0.97, 1.0);
+                        return;
+                    }
                     vec2 mitte = vRoh + roh(-n * uWerte.y * k);
                     // 3 × 3 bilinear in 1,41 σ Abstand mit 1-2-1-Gewichten ≈ Gauß mit σ
                     vec2 sx = roh(vec2(uWerte.z * 1.41, 0.0));

@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -77,6 +78,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -475,19 +479,13 @@ private fun KameraInhalt(
             kamera.qrText?.takeIf { kamera.modus == Modus.FOTO && !z.menue }?.let { QrKapsel(it) }
             if (!(aufnahmeLaeuft && kamera.modus == Modus.PANO)) Zoomstufen(kamera, z) else Spacer(Modifier.height(38.dp))
             Spacer(Modifier.height(14.dp))
-            // Maße vom iPhone SE 2, iOS 26.5 (Michelle, K1 569adaac): Miniatur Ø 48 bei 16 links, Kamerawechsel Ø 44
-            // bei 18,5 rechts, Auslöser Ø 55 im Glasring Ø 66
+            // iOS 27 (027ad315, Michelle am iPhone SE 2): Der Auslöser (Ø 55 im Glasring Ø 66) schwebt allein; darunter
+            // eine Reihe aus Miniatur (Ø 48 bei 16), breiter Moduskapsel und Kamerawechsel (Ø 44 bei 18,5)
             Box(Modifier.fillMaxWidth().height(76.dp).padding(start = 16.dp, end = 18.5.dp)) {
-                // links: Miniatur bzw. Pause während des Videos
+                // während des Videos links Pause, rechts Standfoto neben dem Auslöser
                 if (videoLaeuft && !z.quickTake) {
                     Knopf(Symbol.PAUSE, stringResource(if (kamera.pausiert) R.string.record_resume else R.string.record_pause),
                         Modifier.align(Alignment.CenterStart).size(44.dp).glas(CircleShape)) { kamera.pauseUmschalten() }
-                } else if (!(aufnahmeLaeuft && kamera.modus == Modus.PANO)) {
-                    Miniatur(kamera, Modifier.align(Alignment.CenterStart), zurAnsicht)
-                }
-                Ausloeser(kamera, z, Modifier.align(Alignment.Center), ::ausloesen)
-                // rechts: Kamerawechsel bzw. Standfoto während des Videos
-                if (videoLaeuft && !z.quickTake) {
                     Box(
                         Modifier
                             .align(Alignment.CenterEnd)
@@ -497,13 +495,29 @@ private fun KameraInhalt(
                             .clickable { kamera.foto() },
                         contentAlignment = Alignment.Center,
                     ) { Box(Modifier.size(30.dp).background(Color.White, CircleShape)) }
-                } else if (kamera.modus != Modus.PANO) {
-                    Knopf(Symbol.WECHSELN, stringResource(R.string.switch_camera),
-                        Modifier.align(Alignment.CenterEnd).size(44.dp).glas(CircleShape), groesse = 24.dp) { kamera.wechseln() }
                 }
+                Ausloeser(kamera, z, Modifier.align(Alignment.Center), ::ausloesen)
             }
             Spacer(Modifier.height(10.dp))
-            Moduskapsel(kamera, Modifier.alpha(if (aufnahmeLaeuft) 0f else 1f)) { z.menue = true }
+            Row(
+                Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp, end = 18.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(48.dp)) {
+                    if (!(aufnahmeLaeuft && kamera.modus == Modus.PANO) && !(videoLaeuft && !z.quickTake)) {
+                        Miniatur(kamera, Modifier, zurAnsicht)
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Moduskapsel(kamera, Modifier.weight(1f).alpha(if (aufnahmeLaeuft) 0f else 1f)) { z.menue = true }
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.size(44.dp)) {
+                    if (kamera.modus != Modus.PANO && !aufnahmeLaeuft) {
+                        Knopf(Symbol.WECHSELN, stringResource(R.string.switch_camera),
+                            Modifier.size(44.dp).glas(CircleShape), groesse = 24.dp) { kamera.wechseln() }
+                    }
+                }
+            }
         }
 
         Werkzeugmenue(
@@ -831,48 +845,88 @@ private fun formatZoom(z: Float): String {
     return if (r % 1f == 0f) r.toInt().toString() else r.toString().replace('.', ',').removePrefix("0")
 }
 
-/** Moduskapsel unter dem Auslöser: „Foto“ und „Video“ als Glas-Segmente (iOS 26); erneuter Tipp öffnet das Menü. */
+/**
+ * Moduskapsel wie iOS 27 (027ad315, Olaf: „die auswahl zu den kameramodis gefällt mir in licam noch nicht“): eine
+ * breite Glaskapsel mit allen Modi als Text in einer Reihe, am Rand angeschnitten. Die helle, erhabene Pille steht fest
+ * in der Mitte, die Namen gleiten darunter durch; der gewählte steht gelb darin. Wischen oder Tippen wechselt den
+ * Modus, Tipp auf den gewählten oder Wisch nach oben öffnet das Menü.
+ */
 @Composable
 private fun Moduskapsel(kamera: Kamera, modifier: Modifier, menue: () -> Unit) {
-    // iPhone SE 2 (Michelle): Kapsel 165 × 44, Segment 83 × 33, Großbuchstaben, gewählt gelb #FEF657, sonst weiß
-    Row(
+    val modi = kamera.modi()
+    val dichte = LocalDensity.current
+    val mitten = remember { androidx.compose.runtime.mutableStateMapOf<Modus, Float>() }
+    val breiten = remember { androidx.compose.runtime.mutableStateMapOf<Modus, Float>() }
+    var kapselBreite by remember { mutableFloatStateOf(0f) }
+    var zug by remember { mutableFloatStateOf(0f) }
+    val ziel = kapselBreite / 2 - (mitten[kamera.modus] ?: 0f)
+    val verschiebung by animateFloatAsState(ziel, li.material.LiBewegung.KNAPP.spec(), label = "modi")
+    val pille by animateFloatAsState(breiten[kamera.modus] ?: 0f, li.material.LiBewegung.KNAPP.spec(), label = "pille")
+    Box(
         modifier
-            .width(165.dp)
             .height(44.dp)
-            .glas(RoundedCornerShape(50))
-            .padding(horizontal = 0.dp, vertical = 5.5.dp)
-            .pointerInput(Unit) {
+            .glas(RoundedCornerShape(50), druecken = false)
+            .onSizeChanged { kapselBreite = it.width.toFloat() }
+            .pointerInput(modi) {
+                // Ziehen schiebt das Band mit dem Finger, Loslassen rastet auf den nächsten Modus ein
                 var summe = Offset.Zero
-                detectDragGestures(onDragStart = { summe = Offset.Zero }, onDragEnd = {
-                    when {
-                        summe.x > 40.dp.toPx() -> kamera.modusSchritt(-1)
-                        summe.x < -40.dp.toPx() -> kamera.modusSchritt(1)
-                        summe.y < -40.dp.toPx() -> menue()
-                    }
-                }) { c, d -> summe += d; c.consume() }
+                detectDragGestures(
+                    onDragStart = { summe = Offset.Zero },
+                    onDragEnd = {
+                        val schritt = 56.dp.toPx()
+                        when {
+                            summe.y < -40.dp.toPx() && kotlin.math.abs(summe.y) > kotlin.math.abs(summe.x) -> menue()
+                            kotlin.math.abs(summe.x) > 24.dp.toPx() -> kamera.modusSchritt(
+                                -kotlin.math.sign(summe.x).toInt() * (1 + ((kotlin.math.abs(summe.x) - 24.dp.toPx()) / schritt).toInt()),
+                            )
+                        }
+                        zug = 0f
+                    },
+                    onDragCancel = { zug = 0f },
+                ) { c, d -> summe += d; zug = summe.x; c.consume() }
             },
+        contentAlignment = Alignment.CenterStart,
     ) {
-        // Drehrad: Video liegt links von Foto
-        // Ab Werk „Video“ und „Foto“ (iOS 26); in Zeitraffer/Slo-Mo steht der Modus neben „Video“
-        val segmente = when (kamera.modus) {
-            Modus.FOTO, Modus.VIDEO -> listOf(Modus.VIDEO, Modus.FOTO)
-            Modus.PANO -> listOf(Modus.FOTO, Modus.PANO)
-            else -> listOf(kamera.modus, Modus.VIDEO)
-        }
-        for (m in segmente) {
-            val gewaehlt = kamera.modus == m
-            Box(
-                Modifier
-                    .width(82.5.dp)
-                    .height(33.dp)
-                    .background(if (gewaehlt) Color(0x33FFFFFF) else Color.Transparent, RoundedCornerShape(50))
-                    .clickable { if (gewaehlt) menue() else kamera.setzeModus(m) },
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    stringResource(m.titel).uppercase(),
-                    style = weiss.copy(fontSize = 13.sp, letterSpacing = 0.5.sp, color = if (gewaehlt) ModusGelb else Color.White),
-                )
+        // Pille: fest in der Mitte, Breite folgt dem gewählten Namen
+        if (pille > 0f) Box(
+            Modifier
+                .align(Alignment.Center)
+                .width(with(dichte) { pille.toDp() })
+                .height(33.dp)
+                .background(Color(0x40FFFFFF), RoundedCornerShape(50))
+                .border(0.75.dp, Color(0x59FFFFFF), RoundedCornerShape(50)),
+        )
+        Row(
+            Modifier
+                .wrapContentWidth(Alignment.Start, unbounded = true)
+                .offset { IntOffset((verschiebung + zug).roundToInt(), 0) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (m in modi) {
+                val gewaehlt = kamera.modus == m
+                Box(
+                    Modifier
+                        .height(33.dp)
+                        .onGloballyPositioned { k ->
+                            val x = k.positionInParent().x
+                            mitten[m] = x + k.size.width / 2f
+                            breiten[m] = k.size.width.toFloat()
+                        }
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                            if (gewaehlt) menue() else kamera.setzeModus(m)
+                        }
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(
+                        stringResource(m.titel).uppercase(),
+                        style = weiss.copy(
+                            fontSize = 15.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold,
+                            color = if (gewaehlt) ModusGelb else Color.White,
+                        ),
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

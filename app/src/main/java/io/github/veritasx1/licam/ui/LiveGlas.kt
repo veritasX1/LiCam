@@ -34,7 +34,7 @@ import li.material.liDruecken
  * Vorher (0.8.14) lief die Brechung als RenderEffect auf der Vorschau und kostete je Kamerabild eine eigene Ebene.
  */
 class LiveGlas(private val prozessor: GlasProzessor) {
-    private val flaechen = LinkedHashMap<Any, Pair<RectF, Float>>()
+    private val flaechen = LinkedHashMap<Any, Triple<RectF, Float, Boolean>>()
     private var vorschau: PreviewView? = null
     private val lage = IntArray(2)
     private val umbau = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> anwenden() }
@@ -57,10 +57,10 @@ class LiveGlas(private val prozessor: GlasProzessor) {
         prozessor.setze(FloatArray(0), null, 0f, 0f, 0f, 1f)
     }
 
-    fun setze(schluessel: Any, fensterRect: RectF, eckePx: Float) {
+    fun setze(schluessel: Any, fensterRect: RectF, eckePx: Float, blatt: Boolean = false) {
         val alt = flaechen[schluessel]
-        if (alt != null && alt.first == fensterRect && alt.second == eckePx) return
-        flaechen[schluessel] = RectF(fensterRect) to eckePx
+        if (alt != null && alt.first == fensterRect && alt.second == eckePx && alt.third == blatt) return
+        flaechen[schluessel] = Triple(RectF(fensterRect), eckePx, blatt)
         anwenden()
     }
 
@@ -76,15 +76,17 @@ class LiveGlas(private val prozessor: GlasProzessor) {
             return
         }
         v.getLocationInWindow(lage)
-        val werte = FloatArray(flaechen.size.coerceAtMost(MAX) * 5)
+        val werte = FloatArray(flaechen.size.coerceAtMost(MAX) * 6)
         var n = 0
-        for ((r, ecke) in flaechen.values) {
+        // Blätter zuerst: Knöpfe, die darüber liegen, sieht man durch das Blatt ohnehin nicht
+        for ((r, ecke, blatt) in flaechen.values.sortedByDescending { it.third }) {
             if (n >= MAX) break
-            werte[n * 5] = r.left - lage[0]
-            werte[n * 5 + 1] = r.top - lage[1]
-            werte[n * 5 + 2] = r.right - lage[0]
-            werte[n * 5 + 3] = r.bottom - lage[1]
-            werte[n * 5 + 4] = ecke
+            werte[n * 6] = r.left - lage[0]
+            werte[n * 6 + 1] = r.top - lage[1]
+            werte[n * 6 + 2] = r.right - lage[0]
+            werte[n * 6 + 3] = r.bottom - lage[1]
+            werte[n * 6 + 4] = ecke
+            werte[n * 6 + 5] = if (blatt) 1f else 0f
             n++
         }
         val dichte = v.resources.displayMetrics.density
@@ -127,6 +129,7 @@ fun Modifier.glas(
     art: LiGlas = LiGlas.KLEIN,
     brechen: Boolean = true,
     druecken: Boolean = true,
+    blatt: Boolean = false,
 ): Modifier = composed {
     val quelle = LocalLiveGlas.current
     val context = LocalContext.current
@@ -139,7 +142,7 @@ fun Modifier.glas(
     }
     val schluessel = remember { Any() }
     DisposableEffect(quelle) { onDispose { quelle.entferne(schluessel) } }
-    val stand = remember { FloatArray(2) }
+    val stand = remember { floatArrayOf(0f, 0f, -1f) }   // x, y im Fenster, Eckenradius (−1 = noch nicht gezeichnet)
     val pinsel = remember(art) { LiGlas.Pinsel(art) }
     val rect = remember { RectF() }
     val fenster = remember { RectF() }
@@ -150,13 +153,22 @@ fun Modifier.glas(
         // jedem Kamerabild alle Glasflächen neu (Michelle 0.8.12: Menü offen 78 %, auch ohne Brechung)
         .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .clip(form)
-        .onGloballyPositioned { val p = it.positionInWindow(); stand[0] = p.x; stand[1] = p.y }
+        .onGloballyPositioned {
+            val p = it.positionInWindow()
+            stand[0] = p.x; stand[1] = p.y
+            // Gleitet die Fläche per graphicsLayer (Menüblatt), zeichnet sie nicht neu – die Lage kommt dann von hier
+            if (stand[2] >= 0f && brechen && Messschalter.glaseffekt) {
+                fenster.set(p.x, p.y, p.x + it.size.width, p.y + it.size.height)
+                quelle.setze(schluessel, fenster, stand[2], blatt)
+            }
+        }
         .drawWithContent {
             rect.set(0f, 0f, size.width, size.height)
             val outline = form.createOutline(size, layoutDirection, this)
             val ecke = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: (size.minDimension / 2)
+            stand[2] = ecke
             fenster.set(stand[0], stand[1], stand[0] + size.width, stand[1] + size.height)
-            if (brechen && Messschalter.glaseffekt) quelle.setze(schluessel, fenster, ecke)
+            if (brechen && Messschalter.glaseffekt) quelle.setze(schluessel, fenster, ecke, blatt)
             pfad.reset()
             pfad.addRoundRect(rect, ecke, ecke, Path.Direction.CW)
             drawIntoCanvas { canvas ->

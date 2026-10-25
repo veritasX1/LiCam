@@ -130,10 +130,10 @@ private class Zustand {
  * Wie die iPhone-Kamera (785cf80c, Olaf 25.10.: „wenn ich das telefon quer halte drehen auch die elemente nicht“): der
  * Bildschirm bleibt im Hochformat, Symbole, Zoomstufen und Miniatur drehen sich weich um 90° mit der Lage des Telefons.
  */
-private val LokalDrehung = androidx.compose.runtime.compositionLocalOf { 0f }
+internal val LokalDrehung = androidx.compose.runtime.compositionLocalOf { 0f }
 
 /** Dreht ein Bedienelement mit der Lage (aufrecht für den, der das Telefon quer hält). */
-private fun Modifier.mitLage(): Modifier = composed {
+internal fun Modifier.mitLage(): Modifier = composed {
     val winkel = LokalDrehung.current
     graphicsLayer { rotationZ = winkel }
 }
@@ -943,6 +943,7 @@ private fun Raster() {
 private fun Wasserwaage() {
     val context = LocalContext.current
     var winkel by remember { mutableFloatStateOf(0f) }
+    var roh by remember { mutableFloatStateOf(0f) }
     DisposableEffect(Unit) {
         val sm = context.getSystemService(SensorManager::class.java)
         val sensor = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -950,8 +951,9 @@ private fun Wasserwaage() {
             override fun onSensorChanged(e: SensorEvent) {
                 // Hochformat: Neigung um die Blickachse; im Querformat zählt die andere Achse
                 val (x, y) = e.values[0] to e.values[1]
-                val roh = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
-                winkel = if (abs(roh) > 45f && abs(roh) < 135f) roh - 90f * kotlin.math.sign(roh) else if (abs(roh) >= 135f) roh - 180f * kotlin.math.sign(roh) else roh
+                val r = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
+                roh = r
+                winkel = if (abs(r) > 45f && abs(r) < 135f) r - 90f * kotlin.math.sign(r) else if (abs(r) >= 135f) r - 180f * kotlin.math.sign(r) else r
             }
             override fun onAccuracyChanged(s: Sensor?, a: Int) = Unit
         }
@@ -960,7 +962,9 @@ private fun Wasserwaage() {
     }
     val gerade = abs(winkel) < 1f
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.width(140.dp).height(2.dp).rotate(if (gerade) 0f else winkel)) {
+        // 785cf80c (Olaf: „die wasserwaage bleibt im portrait modus“): die Linie folgt dem Horizont, im Querformat also
+        // längs des Bildschirms; gerade rastet sie auf die Geräteachse ein
+        Canvas(Modifier.width(140.dp).height(2.dp).rotate(if (gerade) roh - winkel else roh)) {
             val c = if (gerade) KameraGelb else Color.White
             if (gerade) {
                 drawLine(c, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.5.dp.toPx())

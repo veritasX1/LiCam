@@ -222,7 +222,7 @@ private fun Kacheln(kamera: Kamera, timer: Int, inLeiste: List<Werkzeug>?, zuEin
                                     .semantics { contentDescription = k.name }
                                     .clickable { k.tippen() },
                                 contentAlignment = Alignment.Center,
-                            ) { SymbolBild(k.symbol, groesse = 26.dp, farbe = k.farbe) }
+                            ) { Box(Modifier.mitLage()) { SymbolBild(k.symbol, groesse = 26.dp, farbe = k.farbe) } }
                             if (inLeiste != null && k.werkzeug != null) {
                                 // „–“ = steht über dem Rahmen, „+“ = hinzufügen
                                 val drin = k.werkzeug in inLeiste
@@ -324,7 +324,7 @@ private fun RundKnopf(symbol: Symbol, beschreibung: String, onClick: () -> Unit)
             .semantics { contentDescription = beschreibung }
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
-    ) { SymbolBild(symbol, groesse = 16.dp) }
+    ) { Box(Modifier.mitLage()) { SymbolBild(symbol, groesse = 16.dp) } }
 }
 
 /** Nächster bzw. vorheriger Stil (Wischen über den Sucher oder die Pfeile); Pad und Palette beginnen neu. */

@@ -361,6 +361,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         val vorher = belichtung
         val bilder = ArrayList<ByteArray>()
         var drehungBild = 0
+        var zuschnitt: android.graphics.RectF? = null   // Anteil des Bilds im eingestellten Format (16:9 …)
         val ausgeloest = System.currentTimeMillis()   // 3579c4a5: Name und Datum vom Auslösen, nicht vom Speichern
         mehrbildGesamt = reihe.size
         mehrbildFertig = 0
@@ -376,7 +377,7 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                 // Aufnahme fertig: gleich weiter fotografieren, verrechnet wird im Hintergrund (Michelle 0.6.0)
                 mehrbildFertig = -1
                 rechnet++
-                verrechnen(bilder, nacht, drehungBild, ausgeloest)
+                verrechnen(bilder, nacht, drehungBild, ausgeloest, zuschnitt)
                 return
             }
             val ev = reihe[i]
@@ -386,6 +387,12 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                         val puffer = image.planes[0].buffer
                         bilder += ByteArray(puffer.remaining()).also { puffer.get(it) }
                         drehungBild = image.imageInfo.rotationDegrees
+                        // Der Speicherweg liefert das volle 4:3-Sensorbild, das Format steht nur im cropRect (Michelle 0.8.17)
+                        val c = image.cropRect
+                        if (c.width() < image.width || c.height() < image.height) zuschnitt = android.graphics.RectF(
+                            c.left / image.width.toFloat(), c.top / image.height.toFloat(),
+                            c.right / image.width.toFloat(), c.bottom / image.height.toFloat(),
+                        )
                         Log.i("LiCam-Lage", "Mehrbild $i: rotationDegrees $drehungBild, Drehung $drehung")
                         image.close()
                         haupt.execute { mehrbildFertig = i + 1; weiter(i + 1) }
@@ -415,10 +422,11 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
         })
     }
 
-    private fun verrechnen(bilder: List<ByteArray>, nacht: Boolean, drehungBild: Int, ausgeloest: Long) {
+    private fun verrechnen(bilder: List<ByteArray>, nacht: Boolean, drehungBild: Int, ausgeloest: Long, zuschnitt: android.graphics.RectF?) {
         rechenArbeiter.execute {
             val bild = runCatching { if (nacht) Mehrbild.nacht(bilder) else Mehrbild.hdr(bilder) }
                 .onFailure { Log.w(TAG, "Mehrbild nicht verrechnet", it) }.getOrNull()
+                ?.let { b -> zuschneiden(b, zuschnitt) }
             // Notfalls das mittlere Bild unverändert sichern – nie eine Aufnahme verlieren
             val jpeg = bild?.let { b -> java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it); b.recycle() }.toByteArray() }
                 ?: bilder.getOrNull(bilder.size / 2)
@@ -435,10 +443,14 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
                                 val quelle = androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(mitte))
                                 io.github.veritasx1.licam.data.Stil.EXIF_FELDER.forEach { f -> quelle.getAttribute(f)?.let { exif.setAttribute(f, it) } }
                             }
-                            if (exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL) == null) {
-                                val stempel = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
-                                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL, stempel)
-                                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME, stempel)
+                            // Datum vom Auslösen wie Dateiname und DATE_TAKEN (Apple; Michelle 0.8.17: mittleres Bild lag 3 s später)
+                            val stempel = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
+                            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL, stempel)
+                            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_DIGITIZED, stempel)
+                            exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME, stempel)
+                            if (exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL) == null) {
+                                val versatz = java.text.SimpleDateFormat("XXX", java.util.Locale.ROOT).format(java.util.Date(ausgeloest))
+                                exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL, versatz)
                             }
                             exif.setAttribute(
                                 androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
@@ -459,6 +471,17 @@ class Kamera(private val context: Context, private val owner: LifecycleOwner, pr
             ladeLetzte()
             haupt.execute { rechnet = (rechnet - 1).coerceAtLeast(0) }
         }
+    }
+
+    /** Auf das eingestellte Format zuschneiden (Anteile von [z]), wie es takePicture in eine Datei täte. */
+    private fun zuschneiden(b: Bitmap, z: android.graphics.RectF?): Bitmap {
+        if (z == null) return b
+        val x = (z.left * b.width).roundToInt().coerceIn(0, b.width - 1)
+        val y = (z.top * b.height).roundToInt().coerceIn(0, b.height - 1)
+        val w = (z.width() * b.width).roundToInt().coerceIn(1, b.width - x)
+        val h = (z.height() * b.height).roundToInt().coerceIn(1, b.height - y)
+        if (w == b.width && h == b.height) return b
+        return Bitmap.createBitmap(b, x, y, w, h).also { if (it !== b) b.recycle() }
     }
 
     private var serieLaeuft = false
